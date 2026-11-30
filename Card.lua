@@ -21,6 +21,7 @@ local DRAG_THRESHOLD = 4
 
 local HEADER_HEIGHT = 34
 local HEADER_PORTRAIT = 24
+local WING_BAR_HEIGHT = 22
 local PORTRAIT_TILE = 26
 local PORTRAIT_GAP = 4
 local PORTRAIT_PAD_Y = 6
@@ -44,9 +45,12 @@ local headerMeta
 local prevBtn
 local nextBtn
 local minBtn
+local wingBar
+local wingDivider
 local portraitBar
 local portraitDivider
 local scrollbar
+local wingTabs = {}
 local portraitTiles = {}
 local rows = {}
 
@@ -184,6 +188,9 @@ local function portraitBorderColor(boss, selected)
     if boss and boss.rare then
         return Theme.rare
     end
+    if boss and boss.trash then
+        return Theme.trash
+    end
     return Theme.border
 end
 
@@ -307,11 +314,13 @@ local function showBossTooltip(tile)
     if GameTooltip.AddLine then
         local count = #ns.Index.VisibleItems(boss, ns.db and ns.db.includeShared)
         local sub = count == 1 and "1 drop" or (tostring(count) .. " drops")
-        if boss.rare then
-            sub = "Rare · " .. sub
-        end
-        if currentKilled and currentKilled[boss] then
-            sub = sub .. " · Defeated"
+        if not boss.trash then
+            if boss.rare then
+                sub = "Rare · " .. sub
+            end
+            if currentKilled and currentKilled[boss] then
+                sub = sub .. " · Defeated"
+            end
         end
         GameTooltip:AddLine(sub, Theme.muted[1], Theme.muted[2], Theme.muted[3])
     end
@@ -577,6 +586,93 @@ local function wireInteraction(widget)
     end)
 end
 
+-- Wing switcher tab bar -----------------------------------------------------
+
+local function ensureWingTab(index)
+    if wingTabs[index] then
+        return wingTabs[index]
+    end
+    local tab = CreateFrame("Button", nil, wingBar)
+    tab:SetHeight(WING_BAR_HEIGHT)
+    tab:RegisterForClicks("LeftButtonUp")
+
+    local label = W.Text(tab, 11, Theme.muted, "CENTER")
+    label:SetPoint("LEFT", tab, "LEFT", 2, 1)
+    label:SetPoint("RIGHT", tab, "RIGHT", -2, 1)
+    tab.label = label
+
+    local bar = tab:CreateTexture(nil, "OVERLAY")
+    bar:SetHeight(2)
+    bar:SetPoint("BOTTOMLEFT", tab, "BOTTOMLEFT", 4, 0)
+    bar:SetPoint("BOTTOMRIGHT", tab, "BOTTOMRIGHT", -4, 0)
+    bar:SetColorTexture(unpack(Theme.accent))
+    bar:Hide()
+    tab.bar = bar
+
+    tab:SetScript("OnEnter", function(self)
+        self.label:SetTextColor(unpack(Theme.text))
+    end)
+    tab:SetScript("OnLeave", function(self)
+        local active = currentOpts and self.wingRecord == currentOpts.activeWing
+        self.label:SetTextColor(unpack(active and Theme.text or Theme.muted))
+    end)
+    tab:SetScript("OnClick", function(self)
+        if type(self.wingRecord) == "table" and currentOpts and type(currentOpts.onSelectWing) == "function" then
+            currentOpts.onSelectWing(self.wingRecord)
+        end
+    end)
+    wireInteraction(tab)
+    tab:Hide()
+    wingTabs[index] = tab
+    return tab
+end
+
+local function renderWingBar(width)
+    local wings = currentOpts and currentOpts.wings or nil
+    local showBar = not isMinimized() and type(wings) == "table" and #wings > 1
+    if not showBar then
+        if wingBar then
+            wingBar:Hide()
+            wingDivider:Hide()
+        end
+        for i = 1, #wingTabs do
+            wingTabs[i].wingRecord = nil
+            wingTabs[i]:Hide()
+        end
+        return 0
+    end
+
+    local count = #wings
+    local usable = math.max(40, width - 2)
+    local tabW = usable / count
+    local activeWing = currentOpts.activeWing
+
+    wingBar:SetHeight(WING_BAR_HEIGHT)
+    wingBar:Show()
+    wingDivider:Show()
+
+    for i = 1, math.max(#wingTabs, count) do
+        local tab = i <= count and ensureWingTab(i) or wingTabs[i]
+        local wing = wings[i]
+        if i <= count and wing then
+            local active = wing == activeWing
+            tab.wingRecord = wing
+            tab:ClearAllPoints()
+            tab:SetPoint("TOPLEFT", wingBar, "TOPLEFT", math.floor((i - 1) * tabW + 0.5), 0)
+            tab:SetWidth(math.floor(i * tabW + 0.5) - math.floor((i - 1) * tabW + 0.5))
+            tab.label:SetText(wing.label or wing.name or "")
+            tab.label:SetTextColor(unpack(active and Theme.text or Theme.muted))
+            if active then tab.bar:Show() else tab.bar:Hide() end
+            tab:Show()
+        elseif tab then
+            tab.wingRecord = nil
+            tab.bar:Hide()
+            tab:Hide()
+        end
+    end
+    return WING_BAR_HEIGHT
+end
+
 -- Boss portrait picker bar --------------------------------------------------
 
 local function stepBoss(delta)
@@ -641,7 +737,7 @@ local function ensurePortraitTile(index)
     return tile
 end
 
-local function renderPortraitBar(width)
+local function renderPortraitBar(width, topY)
     local showBar = not isMinimized() and currentBosses ~= nil and #currentBosses > 1
     if not showBar then
         portraitBar:Hide()
@@ -651,6 +747,10 @@ local function renderPortraitBar(width)
         end
         return 0
     end
+
+    portraitBar:ClearAllPoints()
+    portraitBar:SetPoint("TOPLEFT", frame, "TOPLEFT", 1, -(topY or (HEADER_HEIGHT + 1)))
+    portraitBar:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -1, -(topY or (HEADER_HEIGHT + 1)))
 
     local usable = math.max(PORTRAIT_TILE, width - PAD_X * 2)
     local cols = math.max(1, math.floor((usable + PORTRAIT_GAP) / (PORTRAIT_TILE + PORTRAIT_GAP)))
@@ -874,7 +974,8 @@ renderLayout = function()
     updateHeader()
 
     if isMinimized() then
-        renderPortraitBar(width)
+        renderWingBar(width)
+        renderPortraitBar(width, HEADER_HEIGHT + 1)
         for i = 1, #rows do
             rows[i].itemID = nil
             rows[i].itemLink = nil
@@ -885,8 +986,10 @@ renderLayout = function()
         return
     end
 
-    local barHeight = renderPortraitBar(width)
-    local listTop = HEADER_HEIGHT + 1 + (barHeight > 0 and (barHeight + 1) or 0) + PAD_Y
+    local wingHeight = renderWingBar(width)
+    local barTop = HEADER_HEIGHT + 1 + (wingHeight > 0 and (wingHeight + 1) or 0)
+    local barHeight = renderPortraitBar(width, barTop)
+    local listTop = barTop + (barHeight > 0 and (barHeight + 1) or 0) + PAD_Y
     lastListTop = listTop
 
     local limit = maxRowsForTop(listTop)
@@ -1002,6 +1105,16 @@ function Card.Init()
     wireInteraction(frame)
 
     buildHeader(frame)
+
+    wingBar = CreateFrame("Frame", nil, frame)
+    wingBar:SetPoint("TOPLEFT", frame, "TOPLEFT", 1, -(HEADER_HEIGHT + 1))
+    wingBar:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -1, -(HEADER_HEIGHT + 1))
+    wingBar:Hide()
+
+    wingDivider = W.Line(frame, Theme.hairline)
+    wingDivider:SetPoint("TOPLEFT", wingBar, "BOTTOMLEFT", 0, 0)
+    wingDivider:SetPoint("TOPRIGHT", wingBar, "BOTTOMRIGHT", 0, 0)
+    wingDivider:Hide()
 
     portraitBar = CreateFrame("Frame", nil, frame)
     portraitBar:SetPoint("TOPLEFT", frame, "TOPLEFT", 1, -(HEADER_HEIGHT + 1))

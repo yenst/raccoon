@@ -73,7 +73,16 @@ local function loadFDJ(idx, env)
     for dungeonName, dungeon in pairs(fdj.DB) do
         if type(dungeon) == "table" and type(dungeon.bosses) == "table" then
             for _, boss in ipairs(dungeon.bosses) do
-                if type(boss) == "table" and not boss.trash and not boss.recipeTab and not boss.fdjDungeon then
+                if type(boss) == "table" and boss.trash then
+                    local trashItems = readItems(boss.loot, false)
+                    if #trashItems > 0 then
+                        ns.Index.AddTrash(idx, {
+                            instance = dungeonName,
+                            source = "FDJ",
+                            items = trashItems,
+                        })
+                    end
+                elseif type(boss) == "table" and not boss.recipeTab and not boss.fdjDungeon then
                     local items = collectBossItems(fdj, dungeonName, boss)
                     if #items > 0 then
                         ns.Index.AddBoss(idx, {

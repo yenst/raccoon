@@ -219,6 +219,11 @@ test("Providers merge FDJ + AtlasLoot bosses, skip junk, and enrich drop rates",
     -- Query search for /rac test.
     eq(ns.Index.FindByQuery(idx, "11520"), tara)
     eq(ns.Index.FindByQuery(idx, "faldrim"), faldrim)
+
+    -- FDJ trash drops are indexed separately per instance without polluting boss lookups
+    local hotTrash = ns.Index.TrashForInstance(idx, "Hall of Thanes", nil)
+    assert(hotTrash and hotTrash.trash == true and #hotTrash.items == 1 and hotTrash.items[1].itemID == 99999)
+    eq(ns.Index.Lookup(idx, nil, "Trash Drops", "Hall of Thanes"), nil, "trash never matches target lookup")
 end)
 
 test("Index.Lookup disambiguates duplicate boss names by instance", function()
@@ -354,6 +359,8 @@ test("DungeonQuestAtlas provider indexes Forever dungeons, raids, members, and d
     assert(trollA and trollA == trollB and trollA.rare == true, "multi-member rare boss resolves and preserves rare flag")
     local ony = ns.Index.Lookup(idx, 10184, nil, nil)
     assert(ony and ony.instance == "Onyxia's Lair" and ony.items[1].dropRate == 23.4)
+    local alcazTrash = ns.Index.TrashForInstance(idx, "Alcaz Prison", 2994)
+    assert(alcazTrash and #alcazTrash.items == 1 and alcazTrash.items[1].itemID == 287021, "DQA trash indexed")
 end)
 
 test("Lootified provider indexes bosses, drop chances, and packed item metadata", function()
@@ -392,6 +399,8 @@ test("Lootified provider indexes bosses, drop chances, and packed item metadata"
     eq(rz.items[1].slotType, "2H Axe", "packed slot text compacted")
     eq(rz.items[1].dropRate, 5)
     eq(rz.items[2].dropRate, 95)
+    local dmTrash = ns.Index.TrashForInstance(idx, "The Deadmines", 36)
+    assert(dmTrash and #dmTrash.items == 1 and dmTrash.items[1].itemID == 8492, "Lootified trash indexed")
 end)
 
 test("AtlasLoot supports multiple dungeon/raid expansion modules and skips non-dungeon modules", function()
@@ -627,6 +636,77 @@ test("Rare flag merges across FDJ and AtlasLoot specialType", function()
     local idx = ns.Providers.BuildIndex({ fdj = fakeFDJ, atlasLoot = fakeAtlas })
     assert(ns.Index.Lookup(idx, 3586, nil, nil).rare == true, "FDJ boss.rare flagged")
     assert(ns.Index.Lookup(idx, 8923, nil, nil).rare == true, "AtlasLoot specialType='rare' flagged")
+end)
+
+test("Multi-wing dungeons normalize separators and isolate each wing despite shared instanceID", function()
+    local fakeFDJ = {
+        DB = {
+            ["Scarlet Monastery: Graveyard"] = {
+                bosses = {
+                    { name = "Bloodmage Thalnos", npcID = 4543, loot = { { 7685, "Orb of the Forgotten Seer", "Off Hand", 3 } } },
+                },
+            },
+            ["Scarlet Monastery: Library"] = {
+                bosses = {
+                    { name = "Arcanist Doan", npcID = 6487, loot = { { 7714, "Hypnotic Blade", "Main Hand, Dagger", 3 } } },
+                },
+            },
+        },
+    }
+    local fakeAtlas = {
+        ItemDB = {
+            Storage = {
+                AtlasLootClassic_DungeonsAndRaids = {
+                    ScarletMonasteryGraveyard = {
+                        name = "Scarlet Monastery - Graveyard",
+                        InstanceID = 189,
+                        LoadDifficulty = 1,
+                        items = {
+                            { name = "Bloodmage Thalnos", npcID = 4543, [1] = { { 1, 7685 } } },
+                        },
+                    },
+                    ScarletMonasteryLibrary = {
+                        name = "Scarlet Monastery - Library",
+                        InstanceID = 189,
+                        LoadDifficulty = 1,
+                        items = {
+                            { name = "Houndmaster Loksey", npcID = 3974, [1] = { { 1, 7710 } } },
+                            { name = "Arcanist Doan", npcID = 6487, [1] = { { 1, 7714 } } },
+                            { name = "Trash Mobs", ExtraList = true, [1] = { { 1, 7727 } } },
+                        },
+                    },
+                },
+            },
+        },
+    }
+
+    local idx = ns.Providers.BuildIndex({ fdj = fakeFDJ, atlasLoot = fakeAtlas })
+    local lib = ns.Index.BossesForInstance(idx, "Scarlet Monastery: Library", 189)
+    eq(#lib, 2, "Library wing only returns Library bosses (not Graveyard)")
+    eq(lib[1].name, "Arcanist Doan")
+    eq(lib[2].name, "Houndmaster Loksey")
+
+    local gy = ns.Index.BossesForInstance(idx, "Scarlet Monastery - Graveyard", 189)
+    eq(#gy, 1, "Graveyard wing only returns Graveyard bosses regardless of dash vs colon")
+    eq(gy[1].name, "Bloodmage Thalnos")
+
+    -- WingsForInstance groups shared-ID wings cleanly in progression order
+    local wings = ns.Index.WingsForInstance(idx, "Scarlet Monastery", 189)
+    eq(#wings, 2, "returns Graveyard and Library wings")
+    eq(wings[1].label, "Graveyard")
+    eq(#wings[1].bosses, 1)
+    eq(wings[2].label, "Library")
+    eq(#wings[2].bosses, 2)
+    local libTrash = ns.Index.TrashForInstance(idx, "Scarlet Monastery: Library", 189)
+    assert(libTrash and #libTrash.items == 1 and libTrash.items[1].itemID == 7727, "AtlasLoot Trash Mobs ExtraList indexed per wing")
+
+    -- Wing resolution from uiMapID, subzone, and mapName
+    eq(ns.Index.ResolveWing("Scarlet Monastery", 189, 303, "", "", ""), "Scarlet Monastery: Library")
+    eq(ns.Index.ResolveWing("Scarlet Monastery", 189, nil, "Forlorn Cloister", "", ""), "Scarlet Monastery: Graveyard")
+    eq(ns.Index.ResolveWing("Scarlet Monastery", 189, nil, "", "Hall of Champions", ""), "Scarlet Monastery: Armory")
+    eq(ns.Index.ResolveWing("Scarlet Monastery", 189, nil, "", "", "Scarlet Monastery Cathedral"), "Scarlet Monastery: Cathedral")
+    eq(ns.Index.ResolveWing("Dire Maul", 429, 234, "", "", ""), "Dire Maul: East")
+    eq(ns.Index.ResolveWing("Blackrock Spire", 229, nil, "The Rookery", "", ""), "Upper Blackrock Spire")
 end)
 
 if failed > 0 then

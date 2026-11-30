@@ -14,4 +14,6 @@
   - `LoonBestInSlot` (`LBIS.ItemSources`)
 - Rare boss portrait indicators (silver border, silver dragon corner badge, tooltip tag, plus live `UnitClassification` fallback).
 - Defeated boss portrait tracking (`BOSS_KILL`, `ENCOUNTER_END`, `UNIT_DIED`, `PARTY_KILL`, and `/rac kill`) with diagonal red kill cross overlay and portrait dimming.
+- Multi-wing dungeon tab switcher (Scarlet Monastery, Dire Maul, Blackrock Spire) with auto-detection and one-click manual wing switching.
+- Dedicated **Trash Drops** tile at the end of the portrait bar, aggregating trash loot from `ForeverDungeonJournal`, `AtlasLoot`, `DungeonQuestAtlas`, and `Lootified`.
 - Secret Values safe target/encounter handling and EllesmereUI theme + unlock mode (move & resize) integration.

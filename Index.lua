@@ -13,6 +13,8 @@ function Index.New()
         byInstance = {},
         byInstanceID = {},
         byEncounterID = {},
+        trashByInstance = {},
+        trashByInstanceID = {},
         bosses = {},
         sources = {},
         itemCount = 0,
@@ -30,6 +32,18 @@ end
 
 local function stripLeadingThe(norm)
     return norm:gsub("^the%s+", "")
+end
+
+-- Unifies wing separators across providers so "Scarlet Monastery: Library",
+-- "Scarlet Monastery - Library", and "Scarlet Monastery (Library)" share a key.
+local function normalizeInstanceKey(text)
+    local norm = ns.NormalizeName(text or "")
+    if norm == "" then
+        return ""
+    end
+    norm = norm:gsub("[:%-%(%)]", " ")
+    norm = norm:gsub("%s+", " ")
+    return norm:match("^%s*(.-)%s*$") or ""
 end
 
 local function registerInstance(idx, record, normInst, instanceID)
@@ -156,7 +170,7 @@ function Index.AddBoss(idx, entry)
     local cleanName = ns.CleanText(entry.name or "")
     local normName = ns.NormalizeName(cleanName)
     local cleanInst = ns.CleanText(entry.instance or "")
-    local normInst = ns.NormalizeName(cleanInst)
+    local normInst = normalizeInstanceKey(cleanInst)
     local npcIDs = normalizeNpcIDs(entry.npcIDs)
     if #npcIDs == 0 and normName == "" then
         return nil
@@ -246,6 +260,99 @@ function Index.AddBoss(idx, entry)
     return record
 end
 
+local TRASH_ICON = "Interface\\Icons\\INV_Misc_Bag_08"
+
+-- Adds or merges instance/wing trash drops into `idx` without polluting boss
+-- target lookups (`byNpcID`, `byName`, `bosses`).
+function Index.AddTrash(idx, entry)
+    if type(entry) ~= "table" or type(entry.items) ~= "table" or #entry.items == 0 then
+        return nil
+    end
+    local cleanInst = ns.CleanText(entry.instance or "")
+    local normInst = normalizeInstanceKey(cleanInst)
+    local instanceID = type(entry.instanceID) == "number" and entry.instanceID > 0 and entry.instanceID or nil
+    if normInst == "" and not instanceID then
+        return nil
+    end
+
+    local record = (normInst ~= "" and idx.trashByInstance[normInst])
+        or (normInst == "" and instanceID and idx.trashByInstanceID[instanceID])
+        or nil
+    if not record then
+        record = {
+            name = "Trash Drops",
+            instance = cleanInst,
+            normInstance = normInst,
+            instanceID = instanceID,
+            icon = TRASH_ICON,
+            trash = true,
+            npcIDs = {},
+            items = {},
+            itemsByID = {},
+            sources = {},
+        }
+    else
+        if record.instance == "" and cleanInst ~= "" then
+            record.instance = cleanInst
+            record.normInstance = normInst
+        end
+        if not record.instanceID and instanceID then
+            record.instanceID = instanceID
+        end
+    end
+
+    if normInst ~= "" then
+        idx.trashByInstance[normInst] = record
+    end
+    if instanceID and not idx.trashByInstanceID[instanceID] then
+        idx.trashByInstanceID[instanceID] = record
+    end
+    addSourceTag(record, entry.source)
+
+    for _, item in ipairs(entry.items) do
+        local itemID = type(item) == "table" and tonumber(item.itemID) or nil
+        if itemID and itemID > 0 then
+            local existing = record.itemsByID[itemID]
+            if existing then
+                mergeItem(existing, item)
+            else
+                local copy = {
+                    itemID = itemID,
+                    name = item.name,
+                    slotType = item.slotType,
+                    quality = item.quality,
+                    dropRate = item.dropRate,
+                    shared = false,
+                }
+                record.items[#record.items + 1] = copy
+                record.itemsByID[itemID] = copy
+            end
+        end
+    end
+    return record
+end
+
+-- Returns the merged Trash Drops record for the given instance/wing, or nil.
+function Index.TrashForInstance(idx, instanceName, instanceID)
+    if not idx then
+        return nil
+    end
+    local normInst = normalizeInstanceKey(instanceName or "")
+    if normInst ~= "" then
+        local exact = idx.trashByInstance[normInst] or idx.trashByInstance[stripLeadingThe(normInst)]
+        if exact and #exact.items > 0 then
+            return exact
+        end
+    end
+    if type(instanceID) == "number" and instanceID > 0 then
+        local byID = idx.trashByInstanceID[instanceID]
+        if byID and #byID.items > 0 then
+            return byID
+        end
+    end
+    return nil
+end
+
 -- Enriches every indexed boss item with drop rates using `getRate(npcID, itemID)`.
 function Index.EnrichDropRates(idx, getRate)
     if type(getRate) ~= "function" then
@@ -285,7 +392,7 @@ function Index.Lookup(idx, npcID, unitName, instanceName)
     if #bucket == 1 then
         return bucket[1]
     end
-    local normInst = ns.NormalizeName(instanceName or "")
+    local normInst = normalizeInstanceKey(instanceName or "")
     if normInst ~= "" then
         for _, record in ipairs(bucket) do
             if record.normInstance == normInst or record.normInstance:find(normInst, 1, true) or normInst:find(record.normInstance, 1, true) then
@@ -325,7 +432,7 @@ local function collectWingMatches(out, seen, byInstance, bare)
     local keys = {}
     for key in pairs(byInstance) do
         local keyBare = stripLeadingThe(key)
-        if keyBare == bare or keyBare:find(bare .. ":", 1, true) == 1 then
+        if keyBare == bare or keyBare:find(bare .. " ", 1, true) == 1 then
             keys[#keys + 1] = key
         end
     end
@@ -335,26 +442,275 @@ local function collectWingMatches(out, seen, byInstance, bare)
     end
 end
 
+-- Multi-wing Classic dungeons that share one GetInstanceInfo() instanceID.
+local SCARLET_MAPS = {
+    [302] = "Scarlet Monastery: Graveyard",
+    [303] = "Scarlet Monastery: Library",
+    [304] = "Scarlet Monastery: Armory",
+    [305] = "Scarlet Monastery: Cathedral",
+}
+
+local SCARLET_SUBZONES = {
+    ["chamber of atonement"] = "Scarlet Monastery: Graveyard",
+    ["forlorn cloister"] = "Scarlet Monastery: Graveyard",
+    ["honor's tomb"] = "Scarlet Monastery: Graveyard",
+    ["huntsman's cloister"] = "Scarlet Monastery: Library",
+    ["gallery of treasures"] = "Scarlet Monastery: Library",
+    ["athenaeum"] = "Scarlet Monastery: Library",
+    ["training grounds"] = "Scarlet Monastery: Armory",
+    ["footman's armory"] = "Scarlet Monastery: Armory",
+    ["crusader's armory"] = "Scarlet Monastery: Armory",
+    ["hall of champions"] = "Scarlet Monastery: Armory",
+    ["chapel gardens"] = "Scarlet Monastery: Cathedral",
+    ["crusader's chapel"] = "Scarlet Monastery: Cathedral",
+}
+
+local DIRE_MAUL_MAPS = {
+    [234] = "Dire Maul: East",
+    [239] = "Dire Maul: East",
+    [237] = "Dire Maul: West",
+    [238] = "Dire Maul: West",
+    [235] = "Dire Maul: North",
+    [236] = "Dire Maul: North",
+}
+
+local DIRE_MAUL_SUBZONES = {
+    ["warpwood quarter"] = "Dire Maul: East",
+    ["the shrine of eldretharr"] = "Dire Maul: East",
+    ["shrine of eldretharr"] = "Dire Maul: East",
+    ["hidden reach"] = "Dire Maul: East",
+    ["conservatory"] = "Dire Maul: East",
+    ["capital gardens"] = "Dire Maul: West",
+    ["court of the highborne"] = "Dire Maul: West",
+    ["prison of immol'thar"] = "Dire Maul: West",
+    ["athenaeum"] = "Dire Maul: West",
+    ["gordok commons"] = "Dire Maul: North",
+    ["hall of might"] = "Dire Maul: North",
+    ["gordok's seat"] = "Dire Maul: North",
+}
+
+local BRS_SUBZONES = {
+    ["hordemar city"] = "Lower Blackrock Spire",
+    ["tazz'alor"] = "Lower Blackrock Spire",
+    ["skitterweb tunnels"] = "Lower Blackrock Spire",
+    ["halycon's lair"] = "Lower Blackrock Spire",
+    ["smolderthorn"] = "Lower Blackrock Spire",
+    ["wyrmbog"] = "Lower Blackrock Spire",
+    ["hall of blackhand"] = "Upper Blackrock Spire",
+    ["the rookery"] = "Upper Blackrock Spire",
+    ["rookery"] = "Upper Blackrock Spire",
+    ["blackrock stadium"] = "Upper Blackrock Spire",
+    ["hall of binding"] = "Upper Blackrock Spire",
+    ["hall of ascension"] = "Upper Blackrock Spire",
+    ["dragonspire hall"] = "Upper Blackrock Spire",
+}
+
+local function matchWingText(text, keywords)
+    local norm = ns.NormalizeName(text or "")
+    if norm == "" then
+        return nil
+    end
+    for _, pair in ipairs(keywords) do
+        if norm:find(pair[1], 1, true) then
+            return pair[2]
+        end
+    end
+    return nil
+end
+
+local function matchSubzoneTable(tbl, subZone, minimapZone)
+    for _, raw in ipairs({ subZone, minimapZone }) do
+        local norm = ns.NormalizeName(raw or "")
+        if norm ~= "" and tbl[norm] then
+            return tbl[norm]
+        end
+    end
+    return nil
+end
+
+-- Resolves a specific wing name for multi-wing instances (Scarlet Monastery,
+-- Dire Maul, Blackrock Spire) from uiMapID, map name, and subzone text.
+function Index.ResolveWing(instanceName, instanceID, uiMapID, subZone, minimapZone, mapName)
+    local normInst = normalizeInstanceKey(instanceName or "")
+    if instanceID == 189 or normInst == "scarlet monastery" then
+        if type(uiMapID) == "number" and SCARLET_MAPS[uiMapID] then
+            return SCARLET_MAPS[uiMapID]
+        end
+        local byRoom = matchSubzoneTable(SCARLET_SUBZONES, subZone, minimapZone)
+        if byRoom then
+            return byRoom
+        end
+        local kw = {
+            { "graveyard", "Scarlet Monastery: Graveyard" },
+            { "library", "Scarlet Monastery: Library" },
+            { "armory", "Scarlet Monastery: Armory" },
+            { "cathedral", "Scarlet Monastery: Cathedral" },
+        }
+        return matchWingText(mapName, kw) or matchWingText(subZone, kw) or matchWingText(minimapZone, kw)
+    end
+    if instanceID == 429 or normInst == "dire maul" then
+        if type(uiMapID) == "number" and DIRE_MAUL_MAPS[uiMapID] then
+            return DIRE_MAUL_MAPS[uiMapID]
+        end
+        local byRoom = matchSubzoneTable(DIRE_MAUL_SUBZONES, subZone, minimapZone)
+        if byRoom then
+            return byRoom
+        end
+        local kw = {
+            { "east", "Dire Maul: East" },
+            { "west", "Dire Maul: West" },
+            { "north", "Dire Maul: North" },
+        }
+        return matchWingText(mapName, kw) or matchWingText(subZone, kw) or matchWingText(minimapZone, kw)
+    end
+    if instanceID == 229 or normInst == "blackrock spire" then
+        local byRoom = matchSubzoneTable(BRS_SUBZONES, subZone, minimapZone)
+        if byRoom then
+            return byRoom
+        end
+        local kw = {
+            { "lower", "Lower Blackrock Spire" },
+            { "upper", "Upper Blackrock Spire" },
+        }
+        return matchWingText(mapName, kw) or matchWingText(subZone, kw) or matchWingText(minimapZone, kw)
+    end
+    return nil
+end
+
+local WING_ORDER = {
+    ["scarlet monastery graveyard"] = 1,
+    ["scarlet monastery library"] = 2,
+    ["scarlet monastery armory"] = 3,
+    ["scarlet monastery cathedral"] = 4,
+    ["dire maul east"] = 1,
+    ["dire maul west"] = 2,
+    ["dire maul north"] = 3,
+    ["lower blackrock spire"] = 1,
+    ["upper blackrock spire"] = 2,
+}
+
+local function baseInstanceFamily(normInst)
+    local bare = stripLeadingThe(normInst)
+    if bare:find("scarlet monastery", 1, true) == 1 then
+        return "scarlet monastery"
+    end
+    if bare:find("dire maul", 1, true) == 1 then
+        return "dire maul"
+    end
+    if bare == "lower blackrock spire" or bare == "upper blackrock spire" or bare == "blackrock spire" then
+        return "blackrock spire"
+    end
+    return bare
+end
+
+local function wingShortLabel(displayName, family)
+    local clean = ns.CleanText(displayName or "")
+    local norm = normalizeInstanceKey(clean)
+    if norm == "lower blackrock spire" then
+        return "Lower"
+    end
+    if norm == "upper blackrock spire" then
+        return "Upper"
+    end
+    local afterColon = clean:match(":%s*(.+)$") or clean:match("%s%-%s*(.+)$") or clean:match("%((.-)%)$")
+    if afterColon and afterColon ~= "" then
+        return afterColon
+    end
+    if family ~= "" and norm:find(family .. " ", 1, true) == 1 then
+        local tail = clean:sub(#family + 2):match("^%s*(.-)%s*$")
+        if tail and tail ~= "" then
+            return tail
+        end
+    end
+    return clean
+end
+
+-- Returns ordered wing descriptors `{ { key, name, label, bosses }, ... }`
+-- when an instance has 2+ distinct wings (e.g. Scarlet Monastery, Dire Maul,
+-- Blackrock Spire). Returns `{}` for single-wing instances.
+function Index.WingsForInstance(idx, instanceName, instanceID)
+    if not idx then
+        return {}
+    end
+    local all, seen = {}, {}
+    if type(instanceID) == "number" and instanceID > 0 then
+        collectUnique(all, seen, idx.byInstanceID[instanceID])
+    end
+    local normInst = normalizeInstanceKey(instanceName or "")
+    local family = normInst ~= "" and baseInstanceFamily(normInst) or ""
+    if family ~= "" then
+        collectWingMatches(all, seen, idx.byInstance, family)
+        if family == "blackrock spire" then
+            collectUnique(all, seen, idx.byInstance["lower blackrock spire"])
+            collectUnique(all, seen, idx.byInstance["upper blackrock spire"])
+        end
+    end
+
+    local byWing, keys = {}, {}
+    for _, boss in ipairs(all) do
+        local key = boss.normInstance or ""
+        if key ~= "" then
+            if not byWing[key] then
+                byWing[key] = {
+                    key = key,
+                    name = boss.instance,
+                    label = wingShortLabel(boss.instance, family),
+                    bosses = {},
+                }
+                keys[#keys + 1] = key
+            end
+            byWing[key].bosses[#byWing[key].bosses + 1] = boss
+        end
+    end
+    if #keys <= 1 then
+        return {}
+    end
+
+    table.sort(keys, function(a, b)
+        local oa, ob = WING_ORDER[a] or 99, WING_ORDER[b] or 99
+        if oa ~= ob then
+            return oa < ob
+        end
+        return a < b
+    end)
+    local out = {}
+    for i = 1, #keys do
+        out[i] = byWing[keys[i]]
+    end
+    return out
+end
+
+function Index.InstanceKey(text)
+    return normalizeInstanceKey(text)
+end
+
 -- Returns ordered, deduplicated boss records for the given instance name/ID.
+-- Prefers an exact wing/instance name match over instanceID so shared-ID wings
+-- (e.g. Scarlet Monastery: Library vs Graveyard) never bleed into each other.
 function Index.BossesForInstance(idx, instanceName, instanceID)
     if not idx then
         return {}
     end
     local out, seen = {}, {}
+    local normInst = normalizeInstanceKey(instanceName or "")
+    if normInst ~= "" then
+        collectUnique(out, seen, idx.byInstance[normInst])
+        local bare = stripLeadingThe(normInst)
+        if bare ~= normInst then
+            collectUnique(out, seen, idx.byInstance[bare])
+        end
+        if #out > 0 then
+            return out
+        end
+    end
     if type(instanceID) == "number" and instanceID > 0 then
         collectUnique(out, seen, idx.byInstanceID[instanceID])
+        if #out > 0 then
+            return out
+        end
     end
-    local normInst = ns.NormalizeName(instanceName or "")
-    if normInst == "" then
-        return out
-    end
-    collectUnique(out, seen, idx.byInstance[normInst])
-    local bare = stripLeadingThe(normInst)
-    if bare ~= normInst then
-        collectUnique(out, seen, idx.byInstance[bare])
-    end
-    if #out == 0 then
-        collectWingMatches(out, seen, idx.byInstance, bare)
+    if normInst ~= "" then
+        collectWingMatches(out, seen, idx.byInstance, stripLeadingThe(normInst))
     end
     return out
 end

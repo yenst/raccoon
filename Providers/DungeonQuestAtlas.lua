@@ -80,7 +80,17 @@ local function addBossList(idx, dqa, bossList, instName, instID, dungeon)
     end
     local count = 0
     for _, boss in ipairs(bossList) do
-        if type(boss) == "table" and (boss.kind == nil or boss.kind == "rare") then
+        if type(boss) == "table" and boss.kind == "trash" then
+            local trashItems = readLoot(boss.loot)
+            if #trashItems > 0 then
+                ns.Index.AddTrash(idx, {
+                    instance = instName,
+                    instanceID = type(instID) == "number" and instID > 0 and instID or nil,
+                    source = "DungeonQuestAtlas",
+                    items = trashItems,
+                })
+            end
+        elseif type(boss) == "table" and (boss.kind == nil or boss.kind == "rare") then
             local items = readLoot(boss.loot)
             if #items > 0 then
                 local npcIDs = collectNpcIDs(boss)

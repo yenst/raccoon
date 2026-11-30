@@ -147,6 +147,11 @@ local function loadedModuleNames(atlasLoot)
     return names, storage
 end
 
+local function isTrashEntry(inst, boss, bossIndex)
+    local name = ns.NormalizeName(resolveBossName(inst, boss, bossIndex) or "")
+    return name:find("trash", 1, true) ~= nil
+end
+
 local function loadStorageModule(idx, storage)
     local count = 0
     for instKey, inst in pairs(storage) do
@@ -154,20 +159,34 @@ local function loadStorageModule(idx, storage)
             local instName = resolveInstName(inst, instKey)
             local instID = type(inst.InstanceID) == "number" and inst.InstanceID or nil
             for bossIndex, boss in ipairs(inst.items) do
-                if type(boss) == "table" and not boss.ExtraList and not isSetTable(storage, inst, boss) then
-                    local items = extractBossItems(inst, boss)
-                    if #items > 0 then
-                        ns.Index.AddBoss(idx, {
-                            name = resolveBossName(inst, boss, bossIndex),
-                            instance = instName,
-                            instanceID = instID,
-                            source = "AtlasLoot",
-                            npcIDs = boss.npcID,
-                            displayID = resolveDisplayID(boss),
-                            rare = boss.specialType == "rare" or boss.rare == true,
-                            items = items,
-                        })
-                        count = count + 1
+                if type(boss) == "table" and not isSetTable(storage, inst, boss) then
+                    if boss.ExtraList then
+                        if isTrashEntry(inst, boss, bossIndex) then
+                            local trashItems = extractBossItems(inst, boss)
+                            if #trashItems > 0 then
+                                ns.Index.AddTrash(idx, {
+                                    instance = instName,
+                                    instanceID = instID,
+                                    source = "AtlasLoot",
+                                    items = trashItems,
+                                })
+                            end
+                        end
+                    else
+                        local items = extractBossItems(inst, boss)
+                        if #items > 0 then
+                            ns.Index.AddBoss(idx, {
+                                name = resolveBossName(inst, boss, bossIndex),
+                                instance = instName,
+                                instanceID = instID,
+                                source = "AtlasLoot",
+                                npcIDs = boss.npcID,
+                                displayID = resolveDisplayID(boss),
+                                rare = boss.specialType == "rare" or boss.rare == true,
+                                items = items,
+                            })
+                            count = count + 1
+                        end
                     end
                 end
             end

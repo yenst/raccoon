@@ -77,6 +77,29 @@ local function resolveInstanceID(inst)
     return nil
 end
 
+local function readTrashItems(inst, itemsMap)
+    local items, seen = {}, {}
+    if type(inst.trash) ~= "table" then
+        return items
+    end
+    local chances = type(inst.trashChance) == "table" and inst.trashChance or nil
+    for i, rawID in ipairs(inst.trash) do
+        local itemID = tonumber(rawID)
+        if itemID and itemID > 0 and not seen[itemID] then
+            seen[itemID] = true
+            local name, slotType = parseItemMeta(itemsMap, itemID)
+            local rate = chances and tonumber(chances[i]) or nil
+            items[#items + 1] = {
+                itemID = itemID,
+                name = name,
+                slotType = slotType,
+                dropRate = rate and rate > 0 and rate or nil,
+            }
+        end
+    end
+    return items
+end
+
 local function loadLootified(idx, env)
     local lj = getLootified(env)
     local data = type(lj) == "table" and lj.Data or nil
@@ -107,6 +130,15 @@ local function loadLootified(idx, env)
                         count = count + 1
                     end
                 end
+            end
+            local trashItems = readTrashItems(inst, itemsMap)
+            if #trashItems > 0 then
+                ns.Index.AddTrash(idx, {
+                    instance = instName,
+                    instanceID = instID,
+                    source = "Lootified",
+                    items = trashItems,
+                })
             end
         end
     end

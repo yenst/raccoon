@@ -7,6 +7,11 @@ local previewing = false
 local pendingProviderLoad = false
 local inDungeon = false
 local dungeonKey = nil
+local dungeonInstID = nil
+local detectedWing = nil
+local dungeonWings = nil
+local selectedWing = nil
+local manualWing = false
 local dungeonBosses = nil
 local selectedBoss = nil
 local activeEncounterBoss = nil
@@ -30,6 +35,36 @@ local function currentInstance()
     local name, instType, _, _, _, _, _, instanceID = GetInstanceInfo()
     local safeID = (not ns.IsSecret(instanceID) and type(instanceID) == "number") and instanceID or nil
     return ns.SafeString(name) or "", ns.SafeString(instType), safeID
+end
+
+local function currentWingName(instName, instID)
+    local uiMapID, mapName
+    if C_Map and type(C_Map.GetBestMapForUnit) == "function" then
+        local ok, id = pcall(C_Map.GetBestMapForUnit, "player")
+        if ok and not ns.IsSecret(id) and type(id) == "number" and id > 0 then
+            uiMapID = id
+            if type(C_Map.GetMapInfo) == "function" then
+                local okInfo, info = pcall(C_Map.GetMapInfo, id)
+                if okInfo and type(info) == "table" then
+                    mapName = ns.SafeString(info.name)
+                end
+            end
+        end
+    end
+    local subZone = GetSubZoneText and ns.SafeString(GetSubZoneText()) or nil
+    local minimapZone = GetMinimapZoneText and ns.SafeString(GetMinimapZoneText()) or nil
+    local wing = ns.Index.ResolveWing(instName, instID, uiMapID, subZone, minimapZone, mapName)
+    if wing then
+        return wing
+    end
+    local fdj = _G.ForeverDungeonJournal_NS
+    if instID == 189 and type(fdj) == "table" and type(fdj.ResolveScarletWing) == "function" then
+        local ok, fdjWing, _, certain = pcall(fdj.ResolveScarletWing)
+        if ok and certain and type(fdjWing) == "string" and fdjWing ~= "" then
+            return fdjWing
+        end
+    end
+    return nil
 end
 
 local function rebuildIndex()
@@ -58,11 +93,28 @@ end
 
 local function firstUnkilledBoss(bosses)
     for _, boss in ipairs(bosses) do
-        if not killedBosses[boss] then
+        if not boss.trash and not killedBosses[boss] then
+            return boss
+        end
+    end
+    for _, boss in ipairs(bosses) do
+        if not boss.trash then
             return boss
         end
     end
     return bosses[1]
+end
+
+local function withTrashTile(bosses, instanceName, instanceID)
+    local out = {}
+    for i = 1, #(bosses or {}) do
+        out[i] = bosses[i]
+    end
+    local trash = ns.Index.TrashForInstance(ns.index, instanceName, instanceID)
+    if trash and #ns.Index.VisibleItems(trash, ns.db and ns.db.includeShared) > 0 then
+        out[#out + 1] = trash
+    end
+    return out
 end
 
 local function findSameBoss(bosses, target)
@@ -78,7 +130,34 @@ local function findSameBoss(bosses, target)
     return nil
 end
 
+local function findWingByName(wings, name)
+    if not (wings and name and name ~= "") then
+        return nil
+    end
+    local want = ns.Index.InstanceKey(name)
+    for _, wing in ipairs(wings) do
+        if wing.key == want then
+            return wing
+        end
+    end
+    return nil
+end
+
 local showDungeonBoss
+
+local function selectDungeonWing(wing)
+    if not (wing and wing.bosses and #wing.bosses > 0) then
+        return
+    end
+    previewing = false
+    dungeonHidden = false
+    selectedWing = wing
+    detectedWing = wing.name
+    manualWing = true
+    dungeonBosses = withTrashTile(wing.bosses, wing.name, dungeonInstID)
+    selectedBoss = findSameBoss(dungeonBosses, selectedBoss) or firstUnkilledBoss(dungeonBosses)
+    showDungeonBoss(selectedBoss)
+end
 
 local function selectDungeonBoss(boss)
     if not boss then
@@ -104,15 +183,23 @@ showDungeonBoss = function(boss)
     end
     ns.Card.ShowBoss(boss, items, false, {
         bosses = dungeonBosses,
+        wings = dungeonWings and #dungeonWings > 1 and dungeonWings or nil,
+        activeWing = selectedWing,
         killed = killedBosses,
         collapsible = true,
         onSelectBoss = selectDungeonBoss,
+        onSelectWing = selectDungeonWing,
     })
 end
 
 local function resetDungeonState()
     inDungeon = false
     dungeonKey = nil
+    dungeonInstID = nil
+    detectedWing = nil
+    dungeonWings = nil
+    selectedWing = nil
+    manualWing = false
     dungeonBosses = nil
     selectedBoss = nil
     activeEncounterBoss = nil
@@ -120,23 +207,89 @@ local function resetDungeonState()
     dungeonHidden = false
 end
 
+local function narrowWingFromBoss(boss)
+    if not (inDungeon and boss and boss.instance and boss.instance ~= "") then
+        return
+    end
+    if dungeonWings and #dungeonWings > 1 then
+        local match = findWingByName(dungeonWings, boss.instance)
+        if match and match ~= selectedWing then
+            selectedWing = match
+            detectedWing = match.name
+            dungeonBosses = withTrashTile(match.bosses, match.name, dungeonInstID)
+            dungeonKey = match.name .. ":" .. tostring(dungeonInstID or 0)
+        end
+        return
+    end
+    local wingBosses = ns.Index.BossesForInstance(ns.index, boss.instance, nil)
+    if #wingBosses > 0 and dungeonBosses and #wingBosses < #dungeonBosses then
+        detectedWing = boss.instance
+        dungeonBosses = withTrashTile(wingBosses, boss.instance, dungeonInstID)
+        dungeonKey = boss.instance .. ":" .. tostring(dungeonInstID or 0)
+    end
+end
+
 local function syncInstance()
     local instName, instType, instID = currentInstance()
     local isInst = instType == "party" or instType == "raid"
-    local bosses = isInst and ns.Index.BossesForInstance(ns.index, instName, instID) or {}
+    if not isInst then
+        if inDungeon then
+            resetDungeonState()
+            if not previewing then
+                ns.Card.Hide()
+            end
+        end
+        ns.UpdateTarget()
+        return
+    end
 
-    if isInst and #bosses > 0 then
-        local key = instName .. ":" .. tostring(instID or 0)
-        if key ~= dungeonKey then
-            dungeonKey = key
+    local sameInstance = inDungeon and dungeonInstID == instID and instID ~= nil
+    if not sameInstance then
+        detectedWing = nil
+        selectedWing = nil
+        manualWing = false
+    end
+
+    local wings = ns.Index.WingsForInstance(ns.index, instName, instID)
+    local bosses, lookupName
+    if #wings > 1 then
+        dungeonWings = wings
+        local autoName = not manualWing and currentWingName(instName, instID) or nil
+        if autoName then
+            detectedWing = autoName
+        end
+        local active = findWingByName(wings, manualWing and (selectedWing and selectedWing.name) or detectedWing)
+            or (selectedWing and findWingByName(wings, selectedWing.name))
+            or wings[1]
+        selectedWing = active
+        detectedWing = active.name
+        lookupName = active.name
+        bosses = active.bosses
+    else
+        dungeonWings = nil
+        selectedWing = nil
+        local wing = currentWingName(instName, instID)
+        if wing then
+            detectedWing = wing
+        end
+        lookupName = detectedWing or instName
+        bosses = ns.Index.BossesForInstance(ns.index, lookupName, instID)
+    end
+
+    if #bosses > 0 then
+        local list = withTrashTile(bosses, lookupName, instID)
+        local key = lookupName .. ":" .. tostring(instID or 0)
+        if not sameInstance and key ~= dungeonKey then
             killedBosses = {}
-            selectedBoss = bosses[1]
+            selectedBoss = firstUnkilledBoss(list)
             dungeonHidden = false
         else
-            selectedBoss = findSameBoss(bosses, selectedBoss) or firstUnkilledBoss(bosses)
+            selectedBoss = findSameBoss(list, selectedBoss) or firstUnkilledBoss(list)
         end
+        dungeonKey = key
+        dungeonInstID = instID
         inDungeon = true
-        dungeonBosses = bosses
+        dungeonBosses = list
         if ns.db and ns.db.enabled and not dungeonHidden and not previewing then
             showDungeonBoss(selectedBoss)
         elseif not previewing then
@@ -203,6 +356,7 @@ function ns.UpdateTarget()
 
     previewing = false
     if inDungeon then
+        narrowWingFromBoss(boss)
         selectedBoss = findSameBoss(dungeonBosses, boss) or boss
         if not dungeonHidden then
             showDungeonBoss(selectedBoss)
@@ -243,6 +397,7 @@ local function handleEncounter(event, rawID, rawName, _, _, rawSuccess)
         if not boss then
             return
         end
+        narrowWingFromBoss(boss)
         boss = findSameBoss(dungeonBosses, boss) or boss
         activeEncounterBoss = boss
         selectedBoss = boss
@@ -333,6 +488,8 @@ local EVENTS = {
     "PLAYER_LOGIN",
     "PLAYER_ENTERING_WORLD",
     "ZONE_CHANGED_NEW_AREA",
+    "ZONE_CHANGED",
+    "ZONE_CHANGED_INDOORS",
     "PLAYER_TARGET_CHANGED",
     "ENCOUNTER_START",
     "ENCOUNTER_END",
@@ -372,6 +529,10 @@ frame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3, arg4, arg5)
         else
             syncInstance()
         end
+    elseif event == "ZONE_CHANGED" or event == "ZONE_CHANGED_INDOORS" then
+        if inDungeon then
+            syncInstance()
+        end
     elseif event == "PLAYER_TARGET_CHANGED" then
         ns.UpdateTarget()
     elseif event == "ENCOUNTER_START" or event == "ENCOUNTER_END" or event == "BOSS_KILL" then
@@ -403,7 +564,7 @@ end)
 
 -- Slash commands ------------------------------------------------------------
 
-local function showPreviewBoss(boss, bosses)
+local function showPreviewBoss(boss, bosses, wings, activeWing)
     local items = ns.Index.VisibleItems(boss, ns.db.includeShared)
     if #items == 0 then
         return
@@ -411,12 +572,32 @@ local function showPreviewBoss(boss, bosses)
     previewing = true
     ns.Card.ShowBoss(boss, items, true, {
         bosses = bosses and #bosses > 1 and bosses or nil,
+        wings = wings and #wings > 1 and wings or nil,
+        activeWing = activeWing,
         killed = killedBosses,
         collapsible = true,
         onSelectBoss = function(nextBoss)
-            showPreviewBoss(nextBoss, bosses)
+            showPreviewBoss(nextBoss, bosses, wings, activeWing)
+        end,
+        onSelectWing = function(nextWing)
+            if nextWing and nextWing.bosses and #nextWing.bosses > 0 then
+                local nextList = withTrashTile(nextWing.bosses, nextWing.name, boss.instanceID)
+                showPreviewBoss(nextList[1], nextList, wings, nextWing)
+            end
         end,
     })
+end
+
+local function previewWithWings(boss)
+    local wings = ns.Index.WingsForInstance(ns.index, boss.instance, boss.instanceID)
+    if #wings > 1 then
+        local active = findWingByName(wings, boss.instance) or wings[1]
+        local list = withTrashTile(active.bosses, active.name, boss.instanceID)
+        showPreviewBoss(boss, list, wings, active)
+        return
+    end
+    local bosses = withTrashTile(ns.Index.BossesForInstance(ns.index, boss.instance, boss.instanceID), boss.instance, boss.instanceID)
+    showPreviewBoss(boss, bosses, nil, nil)
 end
 
 local function handleTest(query)
@@ -438,8 +619,7 @@ local function handleTest(query)
         ns.Print(query ~= "" and ("no indexed boss matching '" .. query .. "'") or "no bosses indexed (install a supported loot addon such as ForeverDungeonJournal, AtlasLootClassic, AllTheThings, or LoonBestInSlot)")
         return
     end
-    local bosses = ns.Index.BossesForInstance(ns.index, boss.instance, boss.instanceID)
-    showPreviewBoss(boss, bosses)
+    previewWithWings(boss)
     ns.Print(string.format("previewing %s (%d drops) — drag header to move, /rac test to close", boss.name, #ns.Index.VisibleItems(boss, ns.db.includeShared)))
 end
 
@@ -451,8 +631,7 @@ local function refreshCurrentDisplay()
         return
     end
     if previewing and ns.Card.CurrentBoss() then
-        local boss = ns.Card.CurrentBoss()
-        showPreviewBoss(boss, ns.Index.BossesForInstance(ns.index, boss.instance, boss.instanceID))
+        previewWithWings(ns.Card.CurrentBoss())
     elseif inDungeon and selectedBoss and not dungeonHidden then
         showDungeonBoss(selectedBoss)
     else
@@ -490,7 +669,7 @@ local function handleSlash(msg)
         ns.Card.Hide()
     elseif cmd == "kill" then
         local boss = ns.Card.CurrentBoss() or selectedBoss
-        if boss then
+        if boss and not boss.trash then
             killedBosses[boss] = not killedBosses[boss] or nil
             refreshCurrentDisplay()
             ns.Print(boss.name .. (killedBosses[boss] and " marked defeated" or " marked alive"))

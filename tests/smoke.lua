@@ -112,11 +112,17 @@ local registeredEllesmereElem = nil
 local registeredUnlockListener = nil
 local registeredSettingsCat = false
 
+local subZoneText = "Headmaster's Study"
+local uiMapID = nil
 function issecretvalue(v) return secretSet[v] == true end
 function GetBuildInfo() return "1.60.1", "60123", "Nov 28 2026", 16001 end
 function InCombatLockdown() return inCombat end
 function GetInstanceInfo() return instanceState.name, instanceState.instType, 1, "Normal", 5, 0, false, instanceState.id end
-function GetSubZoneText() return "Headmaster's Study" end
+function GetSubZoneText() return subZoneText end
+function GetMinimapZoneText() return subZoneText end
+C_Map = {
+    GetBestMapForUnit = function() return uiMapID end,
+}
 function UnitExists(u) return u == "target" and targetState.exists end
 function UnitGUID(u) return u == "target" and targetState.guid or nil end
 function UnitName(u) return u == "target" and targetState.name or nil end
@@ -213,6 +219,17 @@ ForeverDungeonJournal_NS = {
                 },
             },
         },
+        ["Scarlet Monastery: Graveyard"] = {
+            bosses = {
+                { name = "Bloodmage Thalnos", npcID = 4543, loot = { { 14149, "Subterranean Cape", "Back", 3 } } },
+            },
+        },
+        ["Scarlet Monastery: Library"] = {
+            bosses = {
+                { name = "Arcanist Doan", npcID = 6487, loot = { { 13956, "Clutch of Andros", "Waist, Cloth", 3 } } },
+                { name = "Trash Drops", trash = true, loot = { { 14149, "Subterranean Cape", "Back", 3 } } },
+            },
+        },
     },
     STATIC_DISPLAY_IDS = {
         [10506] = 11069,
@@ -291,7 +308,7 @@ fireEvent("PLAYER_LOGIN")
 assert(registeredEllesmereElem and registeredEllesmereElem.setWidth and registeredEllesmereElem.setHeight, "registered resizable element with EllesmereUI unlock mode")
 assert(registeredUnlockListener, "registered EllesmereUI unlock mode listener")
 assert(registeredSettingsCat, "registered Blizzard Options -> AddOns -> Raccoon category")
-assert(ns.index and #ns.index.bosses == 4, "indexed both FDJ and LoadOnDemand AtlasLoot bosses")
+assert(ns.index and #ns.index.bosses == 6, "indexed both FDJ and LoadOnDemand AtlasLoot bosses")
 
 -- 1. Target known boss out of combat -> card auto-shows & requests uncached item
 targetState = { exists = true, guid = "Creature-0-1-389-0-11520-001", name = "Taragaman the Hungerer", isPlayer = false }
@@ -423,6 +440,40 @@ assert(kirtonosTile and kirtonosTile.killCross and kirtonosTile.killCross:IsShow
 fireEvent("CHAT_MSG_COMBAT_HOSTILE_DEATH", "Darkmaster Gandling dies.")
 assert(gandlingTile.killCross and gandlingTile.killCross:IsShown(), "CHAT_MSG_COMBAT_HOSTILE_DEATH marks boss defeated with kill cross")
 inCombat = false
+
+-- Entering Scarlet Monastery at entrance (no subzone/uiMap yet) defaults to first wing
+-- (Graveyard) with clickable wing tabs so you never see all 4 wings dumped together
+instanceState = { name = "Scarlet Monastery", instType = "party", id = 189 }
+uiMapID = nil
+subZoneText = ""
+fireEvent("PLAYER_ENTERING_WORLD")
+assert(ns.Card.IsShown() and ns.Card.CurrentBoss().name == "Bloodmage Thalnos", "defaults to Graveyard wing instead of all wings")
+
+local libTab
+for _, f in ipairs(allFrames) do
+    local w = rawget(f, "wingRecord")
+    if type(w) == "table" and w.label == "Library" then
+        libTab = f
+        break
+    end
+end
+assert(libTab, "renders clickable Library wing tab")
+libTab:Fire("OnClick")
+assert(ns.Card.CurrentBoss().name == "Arcanist Doan", "clicking Library wing tab switches to Library bosses")
+
+local trashTile
+for _, f in ipairs(allFrames) do
+    local b = rawget(f, "bossRecord")
+    if type(b) == "table" and b.trash == true then
+        trashTile = f
+        break
+    end
+end
+assert(trashTile, "renders Trash Drops tile in portrait bar")
+trashTile:Fire("OnClick")
+assert(ns.Card.CurrentBoss().name == "Trash Drops", "clicking Trash Drops tile shows trash drops")
+uiMapID = nil
+subZoneText = ""
 
 -- Leaving the dungeon hides the dungeon card
 instanceState = { name = "Eastern Kingdoms", instType = "none", id = 0 }

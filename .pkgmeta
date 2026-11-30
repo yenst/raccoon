@@ -1,0 +1,18 @@
+# CurseForge / BigWigs packager config: produces a single Raccoon/ addon folder.
+package-as: Raccoon
+
+ignore:
+  - tests
+  - tools
+  - assets
+  - AGENTS.md
+  - README.md
+  - CURSEFORGE.md
+  - CHANGELOG.md
+  - dist
+
+manual-changelog:
+  filename: CHANGELOG.md
+  markup-type: markdown
+
+enable-nolib-creation: no

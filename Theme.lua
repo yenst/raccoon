@@ -14,6 +14,7 @@ local Theme = {
     muted = { 0.55, 0.58, 0.63, 1 },
     accent = { 0.36, 0.78, 1.00, 1 },
     rare = { 0.78, 0.85, 0.94, 1 },
+    trash = { 0.68, 0.56, 0.34, 1 },
     killed = { 0.88, 0.30, 0.30, 0.90 },
     font = STANDARD_TEXT_FONT,
     ellesmere = false,
