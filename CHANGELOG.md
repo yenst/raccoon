@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.1
+
+- Track boss kills reliably for rares and mini-bosses via `LOOT_OPENED` (`GetLootSourceInfo` + unique boss drop fallback) and `UnitIsDead` on target, mouseover, and nameplates.
+- Automatically clear defeated boss crosses on instance reset (`INSTANCE_RESET_SUCCESS`).
+
 ## 0.1.0
 
 - Initial WoW Forever (`16001`) release.

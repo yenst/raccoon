@@ -4,7 +4,7 @@ local ADDON, ns = ...
 -- item slot/drop-rate formatters. Kept free of WoW UI calls for pure Lua tests.
 ns.name = ADDON
 ns.TITLE = "Raccoon"
-ns.VERSION = "0.1.0"
+ns.VERSION = "0.1.1"
 ns.ICON = "Interface\\AddOns\\Raccoon\\Media\\icon"
 ns.LOGO = "Interface\\AddOns\\Raccoon\\Media\\logo"
 
