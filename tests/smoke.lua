@@ -69,6 +69,9 @@ function Frame:RegisterEvent(e)
     rawset(self, "events", ev)
     ev[e] = true
 end
+function Frame:RegisterUnitEvent(e)
+    self:RegisterEvent(e)
+end
 
 local allFrames = {}
 function CreateFrame(kind, name, parent)
@@ -100,7 +103,10 @@ STANDARD_TEXT_FONT = "Fonts\\FRIZQT__.TTF"
 
 local inCombat = false
 local instanceState = { name = "Eastern Kingdoms", instType = "none", id = 0 }
-local targetState = { exists = false, guid = nil, name = nil, isPlayer = false }
+local targetState = { exists = false, guid = nil, name = nil, isPlayer = false, dead = false }
+local mouseoverState = { exists = false, guid = nil, name = nil, dead = false }
+local lootSlots = {}
+INSTANCE_RESET_SUCCESS = "%s has been reset."
 local secretSet = {}
 local cachedItems = {
     [14149] = { "Subterranean Cape", "|cff0070dd[Subterranean Cape]|r", 3, 20, 15, "Armor", "Cloth", 1, "INVTYPE_CLOAK", 133768 },
@@ -123,10 +129,30 @@ function GetMinimapZoneText() return subZoneText end
 C_Map = {
     GetBestMapForUnit = function() return uiMapID end,
 }
-function UnitExists(u) return u == "target" and targetState.exists end
-function UnitGUID(u) return u == "target" and targetState.guid or nil end
-function UnitName(u) return u == "target" and targetState.name or nil end
+function UnitExists(u)
+    if u == "target" then return targetState.exists end
+    if u == "mouseover" then return mouseoverState.exists end
+    return false
+end
+function UnitGUID(u)
+    if u == "target" then return targetState.guid end
+    if u == "mouseover" then return mouseoverState.guid end
+    return nil
+end
+function UnitName(u)
+    if u == "target" then return targetState.name end
+    if u == "mouseover" then return mouseoverState.name end
+    return nil
+end
 function UnitIsPlayer(u) return u == "target" and targetState.isPlayer or false end
+function UnitIsDead(u)
+    if u == "target" then return targetState.dead == true end
+    if u == "mouseover" then return mouseoverState.dead == true end
+    return false
+end
+function GetNumLootItems() return #lootSlots end
+function GetLootSourceInfo(slot) return lootSlots[slot] and lootSlots[slot].guid or nil end
+function GetLootSlotLink(slot) return lootSlots[slot] and lootSlots[slot].link or nil end
 function SetPortraitTextureFromCreatureDisplayID() end
 
 C_Secrets = {
@@ -472,6 +498,30 @@ end
 assert(trashTile, "renders Trash Drops tile in portrait bar")
 trashTile:Fire("OnClick")
 assert(ns.Card.CurrentBoss().name == "Trash Drops", "clicking Trash Drops tile shows trash drops")
+
+-- Looting Arcanist Doan marks him killed via LOOT_OPENED + GetLootSourceInfo
+lootSlots = { { guid = "Creature-0-1-189-0-6487-001", link = "|cff0070dd|Hitem:13956::::::::60:::::::|h[Clutch of Andros]|h|r" } }
+fireEvent("LOOT_OPENED")
+local doanTile
+for _, f in ipairs(allFrames) do
+    local b = rawget(f, "bossRecord")
+    if type(b) == "table" and b.name == "Arcanist Doan" then
+        doanTile = f
+        break
+    end
+end
+assert(doanTile and doanTile.killCross:IsShown(), "LOOT_OPENED + GetLootSourceInfo marks boss defeated")
+
+-- Instance reset clears defeated boss crosses
+fireEvent("CHAT_MSG_SYSTEM", "Scarlet Monastery has been reset.")
+assert(not doanTile.killCross:IsShown(), "INSTANCE_RESET_SUCCESS clears kill cross")
+
+-- Mousing over dead boss corpse also marks defeated
+mouseoverState = { exists = true, guid = "Creature-0-1-189-0-6487-001", name = "Arcanist Doan", dead = true }
+fireEvent("UPDATE_MOUSEOVER_UNIT")
+assert(doanTile.killCross:IsShown(), "UPDATE_MOUSEOVER_UNIT on dead boss marks defeated")
+mouseoverState = { exists = false }
+lootSlots = {}
 uiMapID = nil
 subZoneText = ""
 

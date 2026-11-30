@@ -91,6 +91,14 @@ local function safeUnitIsRare(unit)
     return safe == "rare" or safe == "rareelite"
 end
 
+local function safeUnitIsDead(unit)
+    if not UnitIsDead then
+        return false
+    end
+    local ok, dead = pcall(UnitIsDead, unit)
+    return ok and not ns.IsSecret(dead) and dead == true
+end
+
 local function firstUnkilledBoss(bosses)
     for _, boss in ipairs(bosses) do
         if not boss.trash and not killedBosses[boss] then
@@ -449,6 +457,26 @@ local function handleHostileDeath(rawMsg)
     end
 end
 
+local function findBossInDungeon(boss)
+    if not boss then
+        return nil
+    end
+    local match = findSameBoss(dungeonBosses, boss)
+    if match then
+        return match
+    end
+    if dungeonWings then
+        for _, wing in ipairs(dungeonWings) do
+            match = findSameBoss(wing.bosses, boss)
+            if match then
+                narrowWingFromBoss(match)
+                return findSameBoss(dungeonBosses, match) or match
+            end
+        end
+    end
+    return nil
+end
+
 local function handleUnitDeath(rawGUID)
     if not (inDungeon and dungeonBosses) then
         return
@@ -459,9 +487,112 @@ local function handleUnitDeath(rawGUID)
     end
     local instName = currentInstance()
     local boss = ns.Index.Lookup(ns.index, npcID, nil, instName)
-    local match = findSameBoss(dungeonBosses, boss)
+    local match = findBossInDungeon(boss)
     if match and not killedBosses[match] then
         markBossKilled(match)
+    end
+end
+
+local function observeDeadUnit(unit)
+    if not (inDungeon and dungeonBosses and type(unit) == "string") then
+        return
+    end
+    if not (UnitExists and UnitExists(unit)) or not safeUnitIsDead(unit) then
+        return
+    end
+    local npcID = UnitGUID and ns.ParseNpcID(UnitGUID(unit)) or nil
+    local safeName = UnitName and ns.SafeString(UnitName(unit)) or nil
+    if not npcID and not safeName then
+        return
+    end
+    local instName = currentInstance()
+    local boss = ns.Index.Lookup(ns.index, npcID, safeName, instName)
+    local match = findBossInDungeon(boss)
+    if match and not killedBosses[match] then
+        markBossKilled(match)
+    end
+end
+
+local function bossOwningUniqueDrop(itemID)
+    if not (dungeonBosses and itemID) then
+        return nil
+    end
+    local owner = nil
+    for _, boss in ipairs(dungeonBosses) do
+        if not boss.trash then
+            local entry = boss.itemsByID and boss.itemsByID[itemID]
+            if entry and not entry.shared then
+                if owner and owner ~= boss then
+                    return nil
+                end
+                owner = boss
+            end
+        end
+    end
+    return owner
+end
+
+local function handleLootOpened()
+    if not (inDungeon and dungeonBosses and type(GetNumLootItems) == "function") then
+        return
+    end
+    local okCount, count = pcall(GetNumLootItems)
+    if not okCount or ns.IsSecret(count) or type(count) ~= "number" or count <= 0 then
+        return
+    end
+    local instName = currentInstance()
+    local matchedAny = false
+    local droppedIDs = {}
+
+    for slot = 1, count do
+        if type(GetLootSourceInfo) == "function" then
+            local okSrc, srcGUID = pcall(GetLootSourceInfo, slot)
+            local npcID = okSrc and ns.ParseNpcID(srcGUID) or nil
+            if npcID then
+                local boss = ns.Index.Lookup(ns.index, npcID, nil, instName)
+                local match = findBossInDungeon(boss)
+                if match then
+                    matchedAny = true
+                    if not killedBosses[match] then
+                        markBossKilled(match)
+                    end
+                end
+            end
+        end
+        if type(GetLootSlotLink) == "function" then
+            local okLink, rawLink = pcall(GetLootSlotLink, slot)
+            local link = okLink and ns.SafeString(rawLink) or nil
+            local itemID = link and tonumber(link:match("item:(%d+)")) or nil
+            if itemID and itemID > 0 then
+                droppedIDs[#droppedIDs + 1] = itemID
+            end
+        end
+    end
+
+    if not matchedAny then
+        for _, itemID in ipairs(droppedIDs) do
+            local owner = bossOwningUniqueDrop(itemID)
+            if owner and not killedBosses[owner] then
+                markBossKilled(owner)
+                break
+            end
+        end
+    end
+end
+
+local resetPattern = type(_G.INSTANCE_RESET_SUCCESS) == "string"
+    and ("^" .. _G.INSTANCE_RESET_SUCCESS:gsub("([%(%)%.%%%+%-%*%?%[%]%^%$])", "%%%1"):gsub("%%%%s", ".+"))
+    or "has been reset"
+
+local function handleSystemMessage(rawMsg)
+    local msg = ns.SafeString(rawMsg)
+    if not msg or not msg:match(resetPattern) then
+        return
+    end
+    killedBosses = {}
+    activeEncounterBoss = nil
+    if inDungeon and selectedBoss and not dungeonHidden and not previewing then
+        showDungeonBoss(selectedBoss)
     end
 end
 
@@ -491,12 +622,16 @@ local EVENTS = {
     "ZONE_CHANGED",
     "ZONE_CHANGED_INDOORS",
     "PLAYER_TARGET_CHANGED",
+    "UPDATE_MOUSEOVER_UNIT",
+    "NAME_PLATE_UNIT_ADDED",
     "ENCOUNTER_START",
     "ENCOUNTER_END",
     "BOSS_KILL",
     "UNIT_DIED",
     "PARTY_KILL",
+    "LOOT_OPENED",
     "CHAT_MSG_COMBAT_HOSTILE_DEATH",
+    "CHAT_MSG_SYSTEM",
     "PLAYER_REGEN_DISABLED",
     "PLAYER_REGEN_ENABLED",
     "GET_ITEM_INFO_RECEIVED",
@@ -505,6 +640,9 @@ local EVENTS = {
 local frame = CreateFrame("Frame")
 for _, eventName in ipairs(EVENTS) do
     pcall(frame.RegisterEvent, frame, eventName)
+end
+if type(frame.RegisterUnitEvent) == "function" then
+    pcall(frame.RegisterUnitEvent, frame, "UNIT_HEALTH", "target")
 end
 
 frame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3, arg4, arg5)
@@ -535,14 +673,25 @@ frame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3, arg4, arg5)
         end
     elseif event == "PLAYER_TARGET_CHANGED" then
         ns.UpdateTarget()
+        observeDeadUnit("target")
+    elseif event == "UNIT_HEALTH" then
+        observeDeadUnit(arg1 or "target")
+    elseif event == "UPDATE_MOUSEOVER_UNIT" then
+        observeDeadUnit("mouseover")
+    elseif event == "NAME_PLATE_UNIT_ADDED" then
+        observeDeadUnit(arg1)
     elseif event == "ENCOUNTER_START" or event == "ENCOUNTER_END" or event == "BOSS_KILL" then
         handleEncounter(event, arg1, arg2, arg3, arg4, arg5)
     elseif event == "UNIT_DIED" then
         handleUnitDeath(arg1)
     elseif event == "PARTY_KILL" then
         handleUnitDeath(arg2)
+    elseif event == "LOOT_OPENED" then
+        handleLootOpened()
     elseif event == "CHAT_MSG_COMBAT_HOSTILE_DEATH" then
         handleHostileDeath(arg1)
+    elseif event == "CHAT_MSG_SYSTEM" then
+        handleSystemMessage(arg1)
     elseif event == "PLAYER_REGEN_DISABLED" then
         if ns.db and ns.db.hideInCombat and not previewing then
             ns.Card.Hide()
