@@ -1,0 +1,26 @@
+## Interface: 16001
+## Title: |cff5cc8ffRaccoon|r
+## Notes: Ultra-minimal boss loot card on target, reading directly from installed loot addons and the Encounter Journal.
+## Author: yenst
+## Version: @project-version@
+## X-License: MIT
+## IconTexture: Interface\AddOns\Raccoon\Media\icon
+## SavedVariables: RaccoonDB
+## OptionalDeps: ForeverDungeonJournal, DungeonQuestAtlas, LootifiedContinued, Lootified, AtlasLootClassic, AtlasLootClassic_DungeonsAndRaids, AtlasLoot, AllTheThings, LoonBestInSlot, EllesmereUI
+
+Init.lua
+Index.lua
+Providers.lua
+Providers\FDJ.lua
+Providers\DungeonQuestAtlas.lua
+Providers\Lootified.lua
+Providers\AtlasLoot.lua
+Providers\EncounterJournal.lua
+Providers\AllTheThings.lua
+Providers\LoonBestInSlot.lua
+Theme.lua
+Widgets.lua
+Card.lua
+Settings.lua
+Probe.lua
+Core.lua

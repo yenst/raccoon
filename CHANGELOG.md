@@ -1,0 +1,17 @@
+# Changelog
+
+## 0.1.0
+
+- Initial WoW Forever (`16001`) release.
+- Ultra-minimal boss loot card on target (icon, quality-colored item name, slot/type, drop %) with collapsible header bar, boss portrait picker, and Settings window (`/rac settings` and Blizzard Options → AddOns → Raccoon).
+- Pluggable provider registry (`Providers.lua`) + runtime `_G.RaccoonAPI` with 7 built-in adapters under `Providers/`:
+  - `ForeverDungeonJournal` (bosses, shared drops, encounter IDs, baked portraits)
+  - `DungeonQuestAtlas` (Forever & Classic dungeons/raids, rare bosses, drop %)
+  - `Lootified` / `LootifiedContinued` (bosses, drop %, packed item/slot hints)
+  - `AtlasLootClassic` & multi-expansion `AtlasLoot` (LoadOnDemand modules + drop rates)
+  - Blizzard native `EncounterJournal` fallback (zero EJ taint when another loot addon is loaded)
+  - `AllTheThings` (`GetDatabaseRoot` / `GetDataCache`)
+  - `LoonBestInSlot` (`LBIS.ItemSources`)
+- Rare boss portrait indicators (silver border, silver dragon corner badge, tooltip tag, plus live `UnitClassification` fallback).
+- Defeated boss portrait tracking (`BOSS_KILL`, `ENCOUNTER_END`, `UNIT_DIED`, `PARTY_KILL`, and `/rac kill`) with diagonal red kill cross overlay and portrait dimming.
+- Secret Values safe target/encounter handling and EllesmereUI theme + unlock mode (move & resize) integration.
