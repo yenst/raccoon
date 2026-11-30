@@ -4,6 +4,8 @@
 ## Author: yenst
 ## Version: @project-version@
 ## X-License: MIT
+## X-Curse-Project-ID: 1842060
+## X-Website: https://github.com/yenst/raccoon
 ## IconTexture: Interface\AddOns\Raccoon\Media\icon
 ## SavedVariables: RaccoonDB
 ## OptionalDeps: ForeverDungeonJournal, DungeonQuestAtlas, LootifiedContinued, Lootified, AtlasLootClassic, AtlasLootClassic_DungeonsAndRaids, AtlasLoot, AllTheThings, LoonBestInSlot, EllesmereUI
