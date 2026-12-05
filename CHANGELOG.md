@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.2
+
+- UI polish & EllesmereUI Skinning API integration:
+  - Registered with `EllesmereUI.RegisterSkin("Raccoon", ...)` and `OnLooksChanged` so the boss loot card, Settings window, buttons, close button, accent color, and UI font track your live EllesmereUI theme automatically.
+  - Replaced `BackdropTemplate` with crisp 1-physical-pixel 4-strip borders and neutral dark surfaces across the card, boss portraits, and Settings dialog, added item-rarity borders on boss drop icons, and switched to a slim 4px trackless scrollbar.
+
 ## 0.1.1
 
 - Track boss kills reliably for rares and mini-bosses via `LOOT_OPENED` (`GetLootSourceInfo` + unique boss drop fallback) and `UnitIsDead` on target, mouseover, and nameplates.

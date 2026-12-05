@@ -8,7 +8,7 @@ local Settings = {}
 ns.Settings = Settings
 
 local PANEL_WIDTH = 340
-local PANEL_HEIGHT = 318
+local PANEL_HEIGHT = 312
 local PAD = 16
 
 local win
@@ -16,44 +16,11 @@ local controls = {}
 local categoryID = nil
 
 local function makeCheckbox(parent, label, getVal, onToggle)
-    local row = CreateFrame("Button", nil, parent)
-    row:SetHeight(24)
-    row:RegisterForClicks("LeftButtonUp")
-
-    local box = W.Panel(row, Theme.bgRaised, Theme.border)
-    box:SetSize(16, 16)
-    box:SetPoint("LEFT", row, "LEFT", 0, 0)
-
-    local fill = box:CreateTexture(nil, "ARTWORK")
-    fill:SetPoint("TOPLEFT", box, "TOPLEFT", 3, -3)
-    fill:SetPoint("BOTTOMRIGHT", box, "BOTTOMRIGHT", -3, 3)
-    fill:SetColorTexture(unpack(Theme.accent))
-
-    local text = W.Text(row, 12, Theme.text, "LEFT")
-    text:SetPoint("LEFT", box, "RIGHT", 8, 0)
-    text:SetPoint("RIGHT", row, "RIGHT", 0, 0)
-    text:SetText(label)
-
-    local function sync()
-        local on = getVal() == true
-        if on then
-            fill:Show()
-            box:SetBackdropBorderColor(unpack(Theme.accent))
-        else
-            fill:Hide()
-            box:SetBackdropBorderColor(unpack(Theme.border))
-        end
-    end
-
-    row:SetScript("OnEnter", function() box:SetBackdropBorderColor(unpack(Theme.accent)) end)
-    row:SetScript("OnLeave", sync)
-    row:SetScript("OnClick", function()
-        onToggle(not (getVal() == true))
+    local row = W.Toggle(parent, label, getVal, function(v)
+        onToggle(v)
         Settings.Refresh()
     end)
-
-    controls[#controls + 1] = sync
-    sync()
+    controls[#controls + 1] = function() row:Update() end
     return row
 end
 
@@ -68,17 +35,21 @@ local function makeSlider(parent, label, minVal, maxVal, step, getVal, onChange)
     local valText = W.Text(holder, 11, Theme.muted, "RIGHT")
     valText:SetPoint("TOPRIGHT", holder, "TOPRIGHT", 0, 0)
 
-    local slider = CreateFrame("Slider", nil, holder, "BackdropTemplate")
-    slider:SetHeight(12)
-    slider:SetPoint("TOPLEFT", holder, "TOPLEFT", 0, -20)
-    slider:SetPoint("TOPRIGHT", holder, "TOPRIGHT", 0, -20)
+    local slider = CreateFrame("Slider", nil, holder)
+    slider:SetHeight(10)
+    slider:SetPoint("TOPLEFT", holder, "TOPLEFT", 0, -21)
+    slider:SetPoint("TOPRIGHT", holder, "TOPRIGHT", 0, -21)
     slider:SetOrientation("HORIZONTAL")
     slider:SetMinMaxValues(minVal, maxVal)
     slider:SetValueStep(step)
     if slider.SetObeyStepOnDrag then
         slider:SetObeyStepOnDrag(true)
     end
-    W.Skin(slider, Theme.bgRaised, Theme.border)
+
+    local trackBg = slider:CreateTexture(nil, "BACKGROUND")
+    trackBg:SetAllPoints()
+    trackBg:SetColorTexture(unpack(Theme.input))
+    W.Border(slider, Theme.borderControl, "BORDER")
 
     local thumb = slider:CreateTexture(nil, "ARTWORK")
     thumb:SetSize(10, 14)
@@ -91,6 +62,7 @@ local function makeSlider(parent, label, minVal, maxVal, step, getVal, onChange)
         local v = getVal()
         slider:SetValue(v)
         valText:SetText(tostring(v) .. " px")
+        thumb:SetColorTexture(Theme.accent[1], Theme.accent[2], Theme.accent[3], 1)
         syncing = false
     end
 
@@ -110,23 +82,7 @@ local function makeSlider(parent, label, minVal, maxVal, step, getVal, onChange)
 end
 
 local function makeButton(parent, label, width, onClick)
-    local btn = CreateFrame("Button", nil, parent, "BackdropTemplate")
-    btn:SetSize(width, 24)
-    btn:RegisterForClicks("LeftButtonUp")
-    W.Skin(btn, Theme.bgRaised, Theme.border)
-    local text = W.Text(btn, 12, Theme.text, "CENTER")
-    text:SetPoint("CENTER", btn, "CENTER", 0, 0)
-    text:SetText(label)
-    btn:SetScript("OnEnter", function()
-        btn:SetBackdropBorderColor(unpack(Theme.accent))
-        text:SetTextColor(unpack(Theme.accent))
-    end)
-    btn:SetScript("OnLeave", function()
-        btn:SetBackdropBorderColor(unpack(Theme.border))
-        text:SetTextColor(unpack(Theme.text))
-    end)
-    btn:SetScript("OnClick", onClick)
-    return btn
+    return W.Button(parent, label, width, 24, onClick)
 end
 
 local function notifyChange()
@@ -186,45 +142,8 @@ local function buildWindow()
     if win then
         return win
     end
-    win = CreateFrame("Frame", "RaccoonSettingsFrame", UIParent, "BackdropTemplate")
-    win:SetSize(PANEL_WIDTH, PANEL_HEIGHT)
-    win:SetPoint("CENTER", UIParent, "CENTER", 0, 40)
-    win:SetFrameStrata("DIALOG")
-    win:SetClampedToScreen(true)
-    win:SetMovable(true)
-    win:EnableMouse(true)
-    win:RegisterForDrag("LeftButton")
-    win:SetScript("OnDragStart", win.StartMoving)
-    win:SetScript("OnDragStop", win.StopMovingOrSizing)
-    W.Skin(win, Theme.bg, Theme.border)
-
-    local accent = win:CreateTexture(nil, "OVERLAY")
-    accent:SetHeight(2)
-    accent:SetPoint("TOPLEFT", win, "TOPLEFT", 1, -1)
-    accent:SetPoint("TOPRIGHT", win, "TOPRIGHT", -1, -1)
-    accent:SetColorTexture(unpack(Theme.accent))
-
-    local title = W.Text(win, 13, Theme.text, "LEFT")
-    title:SetPoint("TOPLEFT", win, "TOPLEFT", PAD, -11)
-    title:SetText(ns.TITLE .. " Settings")
-
-    local close = CreateFrame("Button", nil, win)
-    close:SetSize(20, 20)
-    close:SetPoint("TOPRIGHT", win, "TOPRIGHT", -8, -8)
-    close:RegisterForClicks("LeftButtonUp")
-    local closeTxt = W.Text(close, 12, Theme.muted, "CENTER")
-    closeTxt:SetPoint("CENTER", close, "CENTER", 0, 0)
-    closeTxt:SetText("x")
-    close:SetScript("OnEnter", function() closeTxt:SetTextColor(unpack(Theme.accent)) end)
-    close:SetScript("OnLeave", function() closeTxt:SetTextColor(unpack(Theme.muted)) end)
-    close:SetScript("OnClick", function() win:Hide() end)
-
-    local divider = W.Line(win, Theme.border)
-    divider:SetPoint("TOPLEFT", win, "TOPLEFT", 1, -34)
-    divider:SetPoint("TOPRIGHT", win, "TOPRIGHT", -1, -34)
-
-    populateBody(win, 46, PANEL_WIDTH - PAD * 2)
-    win:Hide()
+    win = W.Window("RaccoonSettingsFrame", PANEL_WIDTH, PANEL_HEIGHT, "Settings")
+    populateBody(win, W.TITLE_BAR_HEIGHT + 16, PANEL_WIDTH - PAD * 2)
     return win
 end
 
@@ -282,3 +201,7 @@ end
 function Settings.CategoryID()
     return categoryID
 end
+
+Theme.OnChange(function()
+    Settings.Refresh()
+end)

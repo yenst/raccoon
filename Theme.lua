@@ -1,23 +1,32 @@
 local _, ns = ...
 
--- Flat dark panels, 1px black borders and one accent colour, in the style of
--- EllesmereUI, Marketplace, packRat, planTo60 and Dancouncil. When EllesmereUI
--- is loaded, its accent, font and panel colour are used automatically.
+-- Neutral dark surfaces, crisp pixel-perfect borders, and live EllesmereUI
+-- integration via EllesmereUI.RegisterSkin. Works standalone with the same
+-- clean EUI-inspired defaults when EllesmereUI is not loaded or skinning is
+-- turned off.
 local Theme = {
-    bg = { 0.05, 0.07, 0.09, 0.94 },
-    bgRaised = { 0.09, 0.11, 0.14, 1 },
-    bgHover = { 0.13, 0.16, 0.20, 1 },
-    rowHover = { 1, 1, 1, 0.04 },
-    border = { 0, 0, 0, 1 },
-    hairline = { 1, 1, 1, 0.06 },
-    text = { 0.92, 0.93, 0.95, 1 },
-    muted = { 0.55, 0.58, 0.63, 1 },
+    bg = { 0.067, 0.067, 0.067, 0.97 },
+    barBg = { 0, 0, 0, 0.48 },
+    bgRaised = { 0.08, 0.08, 0.08, 0.92 },
+    bgHover = { 0.13, 0.13, 0.13, 0.96 },
+    inset = { 0.04, 0.04, 0.04, 0.85 },
+    input = { 0.02, 0.02, 0.02, 1 },
+    rowHover = { 1, 1, 1, 0.05 },
+    hoverWash = { 1, 1, 1, 0.06 },
+    border = { 0.20, 0.20, 0.20, 1 },
+    borderControl = { 0.25, 0.25, 0.25, 1 },
+    hairline = { 1, 1, 1, 0.08 },
+    text = { 0.95, 0.95, 0.95, 1 },
+    muted = { 1, 1, 1, 0.55 },
     accent = { 0.36, 0.78, 1.00, 1 },
     rare = { 0.78, 0.85, 0.94, 1 },
     trash = { 0.68, 0.56, 0.34, 1 },
     killed = { 0.88, 0.30, 0.30, 0.90 },
     font = STANDARD_TEXT_FONT,
+    fontFlags = "",
+    fontShadow = true,
     ellesmere = false,
+    skin = nil,
 }
 ns.Theme = Theme
 
@@ -30,6 +39,9 @@ local QUALITY_FALLBACK = {
     [5] = { 1.00, 0.50, 0.00, 1 },
 }
 
+local listeners = {}
+local skinRegistered = false
+
 local function readColor(color)
     if type(color) ~= "table" then
         return nil
@@ -40,7 +52,40 @@ local function readColor(color)
     end
 end
 
-function Theme.Load()
+local function notifyListeners()
+    for i = 1, #listeners do
+        pcall(listeners[i])
+    end
+end
+
+local function syncFromSkin(S)
+    if type(S) ~= "table" then
+        return
+    end
+    Theme.ellesmere = true
+    if type(S.GetAccentColor) == "function" then
+        local ok, r, g, b = pcall(S.GetAccentColor)
+        if ok and type(r) == "number" then
+            Theme.accent = { r, g, b, 1 }
+        end
+    end
+    if type(S.GetPanelColor) == "function" then
+        local ok, r, g, b, a = pcall(S.GetPanelColor)
+        if ok and type(r) == "number" then
+            Theme.bgRaised = { r, g, b, a or 0.92 }
+        end
+    end
+    if type(S.GetFont) == "function" then
+        local ok, path, flags = pcall(S.GetFont)
+        if ok and type(path) == "string" and path ~= "" then
+            Theme.font = path
+            Theme.fontFlags = type(flags) == "string" and flags or ""
+            Theme.fontShadow = Theme.fontFlags == ""
+        end
+    end
+end
+
+local function syncFromCore()
     local eui = _G.EllesmereUI
     local loaded = C_AddOns and C_AddOns.IsAddOnLoaded and C_AddOns.IsAddOnLoaded("EllesmereUI")
     if not (loaded and type(eui) == "table") then
@@ -51,17 +96,64 @@ function Theme.Load()
     if r then
         Theme.accent = { r, g, b, 1 }
     end
-    r, g, b = readColor(eui.DARK_BG)
-    if r then
-        Theme.bg = { r, g, b, 0.94 }
-    end
     if type(eui.GetFontPath) == "function" then
-        local ok, path = pcall(eui.GetFontPath, "Raccoon")
+        local ok, path = pcall(eui.GetFontPath, "blizzardSkin")
+        if not (ok and type(path) == "string" and path ~= "") then
+            ok, path = pcall(eui.GetFontPath, "Raccoon")
+        end
         if ok and type(path) == "string" and path ~= "" then
             Theme.font = path
         end
     end
+    if type(eui.GetFontOutlineFlag) == "function" then
+        local ok, flags = pcall(eui.GetFontOutlineFlag, "blizzardSkin")
+        if ok and type(flags) == "string" then
+            Theme.fontFlags = flags
+            Theme.fontShadow = flags == ""
+        end
+    end
 end
+
+local function onSkinReady(S)
+    Theme.skin = S
+    syncFromSkin(S)
+    if type(S.OnLooksChanged) == "function" then
+        S.OnLooksChanged(function()
+            syncFromSkin(S)
+            notifyListeners()
+        end)
+    end
+    notifyListeners()
+end
+
+function Theme.OnChange(fn)
+    if type(fn) == "function" then
+        listeners[#listeners + 1] = fn
+    end
+end
+
+function Theme.RegisterSkin()
+    if skinRegistered then
+        return
+    end
+    local eui = _G.EllesmereUI
+    if type(eui) == "table" and type(eui.RegisterSkin) == "function" then
+        skinRegistered = true
+        eui.RegisterSkin("Raccoon", onSkinReady)
+    end
+end
+
+function Theme.Load()
+    Theme.RegisterSkin()
+    if Theme.skin then
+        syncFromSkin(Theme.skin)
+    else
+        syncFromCore()
+    end
+    notifyListeners()
+end
+
+Theme.RegisterSkin()
 
 function Theme.Hex(color)
     color = color or Theme.text
@@ -77,4 +169,12 @@ function Theme.QualityColor(quality)
         return { c.r, c.g, c.b, 1 }
     end
     return QUALITY_FALLBACK[quality or 1] or QUALITY_FALLBACK[1]
+end
+
+function Theme.QualityBorderColor(quality)
+    if not quality or quality < 2 then
+        return nil
+    end
+    local c = Theme.QualityColor(quality)
+    return c[1], c[2], c[3]
 end

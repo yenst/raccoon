@@ -514,7 +514,7 @@ local function updateResize()
         end
         resizeState.dragged = true
         pinTopLeft()
-        frame:SetBackdropBorderColor(unpack(Theme.accent))
+        frame.border:SetColor(Theme.accent)
         GameTooltip:Hide()
     end
 
@@ -555,7 +555,7 @@ end
 
 local function onRightUp()
     frame:SetScript("OnUpdate", nil)
-    frame:SetBackdropBorderColor(unpack(Theme.border))
+    frame.border:SetColor(Theme.border)
     local state = resizeState
     resizeState = nil
     if not state then
@@ -706,10 +706,13 @@ local function ensurePortraitTile(index)
     if portraitTiles[index] then
         return portraitTiles[index]
     end
-    local tile = CreateFrame("Button", nil, portraitBar, "BackdropTemplate")
+    local tile = CreateFrame("Button", nil, portraitBar)
     tile:SetSize(PORTRAIT_TILE, PORTRAIT_TILE)
     tile:RegisterForClicks("LeftButtonUp")
-    W.Skin(tile, Theme.bgRaised, Theme.border)
+    local tileBg = tile:CreateTexture(nil, "BACKGROUND")
+    tileBg:SetAllPoints()
+    tileBg:SetColorTexture(unpack(Theme.input))
+    tile.border = W.Border(tile, Theme.border, "OVERLAY", 5)
 
     local tex = tile:CreateTexture(nil, "ARTWORK")
     tex:SetPoint("TOPLEFT", tile, "TOPLEFT", 1, -1)
@@ -719,11 +722,11 @@ local function ensurePortraitTile(index)
     tile.rareBadge = createRareBadge(tile, 13)
 
     tile:SetScript("OnEnter", function(self)
-        self:SetBackdropBorderColor(unpack(Theme.accent))
+        self.border:SetColor(Theme.accent)
         showBossTooltip(self)
     end)
     tile:SetScript("OnLeave", function(self)
-        self:SetBackdropBorderColor(unpack(portraitBorderColor(self.bossRecord, self.bossRecord == currentBoss)))
+        self.border:SetColor(portraitBorderColor(self.bossRecord, self.bossRecord == currentBoss))
         GameTooltip:Hide()
     end)
     tile:SetScript("OnClick", function(self)
@@ -777,7 +780,7 @@ local function renderPortraitBar(width, topY)
             tile:ClearAllPoints()
             tile:SetPoint("TOPLEFT", portraitBar, "TOPLEFT", x, y)
             applyBossPortrait(tile.tex, boss)
-            tile:SetBackdropBorderColor(unpack(portraitBorderColor(boss, selected)))
+            tile.border:SetColor(portraitBorderColor(boss, selected))
             if tile.tex.SetDesaturated then
                 tile.tex:SetDesaturated(killed and not selected)
             end
@@ -813,11 +816,10 @@ local function ensureRow(index)
     hover:Hide()
     btn.hover = hover
 
-    local icon = btn:CreateTexture(nil, "ARTWORK")
-    icon:SetSize(ICON_SIZE, ICON_SIZE)
-    icon:SetPoint("LEFT", btn, "LEFT", PAD_X, 0)
-    icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
-    btn.icon = icon
+    local tile = W.IconTile(btn, ICON_SIZE)
+    tile:SetPoint("LEFT", btn, "LEFT", PAD_X, 0)
+    btn.tile = tile
+    btn.icon = tile.icon
 
     btn.rate = W.Text(btn, 11, Theme.muted, "RIGHT")
     btn.rate:SetWidth(RATE_WIDTH)
@@ -858,6 +860,7 @@ local function paintRow(row, item, anyRate, rightPad, topY)
     row:SetPoint("TOPLEFT", frame, "TOPLEFT", 1, -topY)
     row:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -1, -topY)
     row.icon:SetTexture(info.icon)
+    row.tile:SetQuality(info.quality)
     row.name:SetText(info.name)
     row.name:SetTextColor(unpack(Theme.QualityColor(info.quality)))
 
@@ -875,7 +878,7 @@ local function paintRow(row, item, anyRate, rightPad, topY)
 
     row.slot:SetText(info.slotLabel)
     row.name:ClearAllPoints()
-    row.name:SetPoint("LEFT", row.icon, "RIGHT", 8, 0)
+    row.name:SetPoint("LEFT", row.tile, "RIGHT", 8, 0)
     if info.slotLabel ~= "" then
         row.name:SetPoint("RIGHT", row.slot, "LEFT", -8, 0)
     elseif anyRate then
@@ -909,7 +912,7 @@ local function updateHeader()
     end
     applyBossPortrait(headerPortraitTex, currentBoss)
     local killed = currentKilled ~= nil and currentKilled[currentBoss] == true
-    headerPortraitBtn:SetBackdropBorderColor(unpack(portraitBorderColor(currentBoss, false)))
+    headerPortraitBtn.border:SetColor(portraitBorderColor(currentBoss, false))
     if headerPortraitTex.SetDesaturated then
         headerPortraitTex:SetDesaturated(killed)
     end
@@ -1029,13 +1032,9 @@ end
 
 -- Frame construction --------------------------------------------------------
 
-local function buildHeader(parent)
-    local accent = parent:CreateTexture(nil, "OVERLAY")
-    accent:SetHeight(2)
-    accent:SetPoint("TOPLEFT", parent, "TOPLEFT", 1, -1)
-    accent:SetPoint("TOPRIGHT", parent, "TOPRIGHT", -1, -1)
-    accent:SetColorTexture(unpack(Theme.accent))
+local accentBar
 
+local function buildHeader(parent)
     headerFrame = CreateFrame("Frame", nil, parent)
     headerFrame:SetHeight(HEADER_HEIGHT)
     headerFrame:SetPoint("TOPLEFT", parent, "TOPLEFT", 1, -1)
@@ -1046,16 +1045,28 @@ local function buildHeader(parent)
             stepBoss(delta > 0 and -1 or 1)
         end
     end)
+    local headerBg = headerFrame:CreateTexture(nil, "BACKGROUND")
+    headerBg:SetAllPoints()
+    headerBg:SetColorTexture(unpack(Theme.barBg))
 
-    local divider = W.Line(parent, Theme.border)
+    accentBar = headerFrame:CreateTexture(nil, "OVERLAY")
+    accentBar:SetHeight(2)
+    accentBar:SetPoint("TOPLEFT", headerFrame, "TOPLEFT", 0, 0)
+    accentBar:SetPoint("TOPRIGHT", headerFrame, "TOPRIGHT", 0, 0)
+    accentBar:SetColorTexture(unpack(Theme.accent))
+
+    local divider = W.Line(headerFrame, Theme.hairline)
     divider:SetPoint("TOPLEFT", headerFrame, "BOTTOMLEFT", 0, 0)
     divider:SetPoint("TOPRIGHT", headerFrame, "BOTTOMRIGHT", 0, 0)
 
-    headerPortraitBtn = CreateFrame("Button", nil, headerFrame, "BackdropTemplate")
+    headerPortraitBtn = CreateFrame("Button", nil, headerFrame)
     headerPortraitBtn:SetSize(HEADER_PORTRAIT, HEADER_PORTRAIT)
     headerPortraitBtn:SetPoint("LEFT", headerFrame, "LEFT", PAD_X, -1)
     headerPortraitBtn:RegisterForClicks("LeftButtonUp")
-    W.Skin(headerPortraitBtn, Theme.bgRaised, Theme.border)
+    local pBg = headerPortraitBtn:CreateTexture(nil, "BACKGROUND")
+    pBg:SetAllPoints()
+    pBg:SetColorTexture(unpack(Theme.input))
+    headerPortraitBtn.border = W.Border(headerPortraitBtn, Theme.border, "OVERLAY", 5)
     headerPortraitTex = headerPortraitBtn:CreateTexture(nil, "ARTWORK")
     headerPortraitTex:SetPoint("TOPLEFT", headerPortraitBtn, "TOPLEFT", 1, -1)
     headerPortraitTex:SetPoint("BOTTOMRIGHT", headerPortraitBtn, "BOTTOMRIGHT", -1, 1)
@@ -1063,11 +1074,11 @@ local function buildHeader(parent)
     headerRareBadge = createRareBadge(headerPortraitBtn, 12)
     headerPortraitBtn:SetScript("OnEnter", function(self)
         if isCollapsible() then
-            self:SetBackdropBorderColor(unpack(Theme.accent))
+            self.border:SetColor(Theme.accent)
         end
     end)
     headerPortraitBtn:SetScript("OnLeave", function(self)
-        self:SetBackdropBorderColor(unpack(portraitBorderColor(currentBoss, false)))
+        self.border:SetColor(portraitBorderColor(currentBoss, false))
     end)
     headerPortraitBtn:SetScript("OnClick", function()
         if isCollapsible() then
@@ -1094,14 +1105,27 @@ function Card.Init()
     if frame then
         return frame
     end
-    frame = CreateFrame("Frame", "RaccoonCardFrame", UIParent, "BackdropTemplate")
+    frame = CreateFrame("Frame", "RaccoonCardFrame", UIParent)
     frame:SetWidth(cardWidth())
     frame:SetHeight(HEADER_HEIGHT + ROW_HEIGHT + PAD_Y * 2)
     frame:SetFrameStrata("MEDIUM")
     frame:SetClampedToScreen(true)
     frame:SetMovable(true)
     frame:EnableMouseWheel(true)
-    W.Skin(frame, Theme.bg, Theme.border)
+    local bgFrame = CreateFrame("Frame", nil, frame)
+    bgFrame:SetAllPoints()
+    if frame.GetFrameLevel and bgFrame.SetFrameLevel then
+        bgFrame:SetFrameLevel(frame:GetFrameLevel() or 0)
+    end
+    local S = Theme.skin
+    if S and S.Shell then
+        S.Shell(bgFrame, { noTopBar = true, noBorder = true })
+    else
+        local bg = bgFrame:CreateTexture(nil, "BACKGROUND", nil, -8)
+        bg:SetAllPoints()
+        bg:SetColorTexture(unpack(Theme.bg))
+    end
+    frame.border = W.Border(frame, Theme.border, "OVERLAY", 6)
     wireInteraction(frame)
 
     buildHeader(frame)
@@ -1185,7 +1209,7 @@ end
 function Card.Hide()
     if frame then
         frame:SetScript("OnUpdate", nil)
-        frame:SetBackdropBorderColor(unpack(Theme.border))
+        frame.border:SetColor(Theme.border)
     end
     resizeState = nil
     currentBoss = nil
@@ -1297,3 +1321,12 @@ function Card.OnItemLoaded(itemID)
     pendingItemIDs[itemID] = nil
     renderLayout()
 end
+
+Theme.OnChange(function()
+    if accentBar then
+        accentBar:SetColorTexture(Theme.accent[1], Theme.accent[2], Theme.accent[3], 1)
+    end
+    if frame and frame:IsShown() and currentBoss then
+        renderLayout()
+    end
+end)
