@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.3
+
+- The boss loot card now uses icons for previous boss, next boss, collapse and expand when running without EllesmereUI.
+
 ## 0.1.2
 
 - UI polish & EllesmereUI Skinning API integration:

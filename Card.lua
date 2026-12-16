@@ -891,16 +891,33 @@ end
 
 -- Header controls & master layout -------------------------------------------
 
+local HEADER_ICONS = {
+    ["<"] = "Interface\\AddOns\\Raccoon\\Media\\Icons\\prev.tga",
+    [">"] = "Interface\\AddOns\\Raccoon\\Media\\Icons\\next.tga",
+    ["+"] = "Interface\\AddOns\\Raccoon\\Media\\Icons\\expand.tga",
+    ["-"] = "Interface\\AddOns\\Raccoon\\Media\\Icons\\collapse.tga",
+}
+
 local function makeHeaderButton(parent, label, onClick)
     local btn = CreateFrame("Button", nil, parent)
     btn:SetSize(NAV_BTN_SIZE, NAV_BTN_SIZE)
     btn:RegisterForClicks("LeftButtonUp")
-    local text = W.Text(btn, 12, Theme.muted, "CENTER")
-    text:SetPoint("CENTER", btn, "CENTER", 0, 0)
-    text:SetText(label)
-    btn.label = text
-    btn:SetScript("OnEnter", function() text:SetTextColor(unpack(Theme.accent)) end)
-    btn:SetScript("OnLeave", function() text:SetTextColor(unpack(Theme.muted)) end)
+    if Theme.skin then
+        local text = W.Text(btn, 12, Theme.muted, "CENTER")
+        text:SetPoint("CENTER")
+        function btn:SetSymbol(symbol) text:SetText(symbol) end
+        btn:SetScript("OnEnter", function() text:SetTextColor(unpack(Theme.accent)) end)
+        btn:SetScript("OnLeave", function() text:SetTextColor(unpack(Theme.muted)) end)
+    else
+        local icon = btn:CreateTexture(nil, "OVERLAY")
+        icon:SetSize(11, 11)
+        icon:SetPoint("CENTER")
+        icon:SetVertexColor(unpack(Theme.muted))
+        function btn:SetSymbol(symbol) icon:SetTexture(HEADER_ICONS[symbol]) end
+        btn:SetScript("OnEnter", function() icon:SetVertexColor(unpack(Theme.accent)) end)
+        btn:SetScript("OnLeave", function() icon:SetVertexColor(unpack(Theme.muted)) end)
+    end
+    btn:SetSymbol(label)
     btn:SetScript("OnClick", onClick)
     btn:Hide()
     return btn
@@ -941,7 +958,7 @@ local function updateHeader()
     end
     headerMeta:SetText(meta)
 
-    minBtn.label:SetText(mini and "+" or "-")
+    minBtn:SetSymbol(mini and "+" or "-")
     local anchor, anchorPoint, offsetX = headerFrame, "RIGHT", -(PAD_X - 2)
     local function place(btn, visible)
         if not visible then
