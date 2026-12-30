@@ -40,6 +40,7 @@ function Frame:SetShown(v) self.shown = v and true or false end
 function Frame:IsShown() return self.shown end
 function Frame:SetText(t) self.text = t end
 function Frame:GetText() return self.text end
+function Frame:SetSize(w, h) self.width, self.height = w, h end
 function Frame:SetWidth(w) self.width = w end
 function Frame:GetWidth() return self.width end
 function Frame:SetHeight(h) self.height = h end
@@ -551,5 +552,137 @@ assert(RaccoonAPI.UnregisterProvider("CustomAddon"))
 
 SlashCmdList.RACCOON("toggle")
 assert(RaccoonDB.enabled == false)
+
+-- Load a separate UI with both optional addons present. Daylight can register
+-- its skin before or after this addon, but must never double-dress a control.
+do
+    local addon = "Raccoon"
+    local oldEUI, oldDUI = _G.EllesmereUI, _G.DaylightUI
+    local events, calls, view = {}, {}, {}
+    local accent, font = 0.6, "DaylightFont"
+    local skin
+    function view.RegisterSkin(name, fn)
+        assert(name == addon and skin == nil)
+        skin = fn
+        return true
+    end
+    _G.DaylightUI = { API = {
+        major = 1,
+        For = function(name) assert(name == addon); return view end,
+        On = function(key, fn, name)
+            assert(name == addon and not events[key], "Duplicate Daylight listener")
+            events[key] = fn
+        end,
+        Font = function() return font end,
+        Accent = function() return accent, 0.7, 0.8 end,
+        GetSetting = function(scope, key)
+            assert(scope == "general")
+            if key == "textOutline" then return "OUTLINE" end
+            return false
+        end,
+        Colors = function() return { TEXT = {0.91, 0.9, 0.89}, LABEL = {0.75, 0.65, 0.55} } end,
+        CardColors = function() return { card = {0.10, 0.11, 0.12}, line = {1, 1, 1, 0.07} } end,
+        Skin = function(frame, opts)
+            assert(opts.window)
+            calls[frame] = (calls[frame] or 0) + 1
+        end,
+    } }
+    _G.EllesmereUI = { RegisterSkin = function() error("Two skins registered") end }
+    local ui = setmetatable({}, { __index = ns })
+    assert(loadfile("Theme.lua"))(addon, ui)
+    assert(loadfile("Widgets.lua"))(addon, ui)
+    events.Login()
+    ui.Theme.Load()
+    assert(ui.Theme.font == font and ui.Theme.fontFlags == "OUTLINE" and not ui.Theme.fontShadow)
+    assert(ui.Theme.accent[1] == accent and ui.Theme.text[4] == 1 and ui.Theme.muted[3] == 0.55)
+    assert(ui.Theme.bgRaised[3] == 0.12 and ui.Theme.hairline[4] == 0.07)
+    assert(ui.Theme.skin == nil, "Do not style controls before the Daylight skin is enabled")
+    skin({
+        Button = function(_, host)
+            assert(host == nil, "Ellesmere icon keys leaked to Daylight")
+            calls.buttons = (calls.buttons or 0) + 1
+        end,
+        Inset = function() calls.inset = true end,
+        Panel = function() calls.panel = true end,
+        Close = function() calls.close = true end,
+    })
+    local win = ui.W.Window(addon .. "DaylightTest", 300, 180, "Test")
+    local area = ui.W.Panel(win, "inset")
+    ui.W.Panel(area, "raised")
+    local button = ui.W.Button(area, "Go", 75, 22, function() calls.clicked = true end)
+    button:Fire("OnClick")
+    assert(calls.clicked and calls.close and calls.inset and calls.panel)
+    assert(calls[win] == 1)
+    win:Fire("OnSizeChanged")
+    assert(calls[win] == 2, "Window shell follows resizing")
+    assert(calls.buttons == 1)
+    font, accent = "SecondFont", 0.25
+    events.StyleChanged()
+    assert(ui.Theme.font == font and win.title:GetText():find("|cff40b3cc", 1, true))
+
+    local anchor, default, unlocked, saved, reset = nil, nil, false, 0, 0
+    _G.DaylightUI.API.IsUnlocked = function() return unlocked end
+    function view.RegisterMover(frame, key, label, base)
+        assert(not anchor and key == "card" and label == ns.TITLE)
+        anchor, default = frame, base
+        anchor:SetPoint("TOPLEFT", UIParent, "CENTER", 300, 200)
+        return true
+    end
+    function view.SaveMover(key)
+        assert(key == "card" and not inCombat)
+        saved = saved + 1
+    end
+    function view.ResetMover(key)
+        assert(key == "card" and not inCombat)
+        reset = reset + 1
+    end
+    local oldCard = _G.RaccoonCardFrame
+    ui.db = { width = 324, pos = {point = "TOPLEFT", relPoint = "TOPLEFT", x = 861, y = -71} }
+    assert(loadfile("Card.lua"))(addon, ui)
+    local frame = ui.Card.Init()
+    assert(ui.Card.Init() == frame and default[4] == 861 and default[5] == -71)
+    assert(anchor:GetWidth() == 324 and anchor:GetHeight() == 400)
+    assert(frame.parent == anchor and select(2, frame:GetPoint()) == anchor)
+    unlocked = true
+    events.UnlockChanged()
+    events.UnlockChanged()
+    assert(frame:IsShown() and frame:GetHeight() == 400)
+    unlocked = false
+    events.UnlockChanged()
+    assert(not frame:IsShown() and ui.db.pos.x == 861, "Unlock preview restores hidden state")
+    ui.Card.SetWidth(380)
+    ui.Card.SetMaxHeight(280)
+    assert(anchor:GetWidth() == 380 and anchor:GetHeight() == 280 and saved == 2)
+    local sample = ui.index.bosses[1]
+    ui.Card.ShowBoss(sample, ui.Index.VisibleItems(sample, false), false, {collapsible = true})
+    ui.Card.SetMinimized(true)
+    assert(frame:GetHeight() < 280 and anchor:GetHeight() == 280 and frame:GetPoint() == "TOPLEFT")
+    unlocked = true
+    events.UnlockChanged()
+    assert(frame:GetHeight() == 280)
+    unlocked = false
+    events.UnlockChanged()
+    assert(frame:IsShown() and ui.Card.IsMinimized(), "Restore an existing minimized card")
+    function anchor:GetEffectiveScale() return 0.75 end
+    frame:Fire("OnDragStart")
+    frame:Fire("OnDragStop")
+    assert(saved == 3 and ui.db.pos.x == 525 and ui.db.pos.y == -780)
+    assert(default[4] == 525 and default[5] == -780, "Direct drag respects Daylight scaling")
+    inCombat = true
+    ui.Card.ResetLayout()
+    assert(reset == 0)
+    inCombat = false
+    anchor:Fire("OnEvent", "PLAYER_REGEN_ENABLED")
+    assert(reset == 1 and default[1] == "TOP" and default[4] == 240)
+    assert(anchor:GetWidth() == 348 and anchor:GetHeight() == 400)
+    _G.RaccoonCardFrame = oldCard
+    _G.DaylightUI.API.major = 2
+    _G.EllesmereUI = nil
+    local fallback = {}
+    assert(loadfile("Theme.lua"))(addon, fallback)
+    fallback.Theme.Load()
+    assert(not fallback.Theme.daylight and not fallback.Theme.skin, "Unsupported API keeps standalone UI")
+    _G.EllesmereUI, _G.DaylightUI = oldEUI, oldDUI
+end
 
 print(string.format("OK (smoke passed, %d chat lines)", #chat))

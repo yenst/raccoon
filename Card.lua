@@ -1,8 +1,8 @@
-local _, ns = ...
+local ADDON, ns = ...
 
 -- Ultra-minimal floating boss loot card with a top-pinned collapsible header
--- bar, clickable boss portrait picker, max-height cap, and full EllesmereUI
--- Unlock Mode (move + resize + snap) support.
+-- bar, clickable boss portrait picker, max-height cap and optional Daylight
+-- or Ellesmere placement.
 local Theme, W = ns.Theme, ns.W
 
 local Card = {}
@@ -34,6 +34,8 @@ local SCROLLBAR_GAP = 10
 local NAV_BTN_SIZE = 18
 local DEFAULT_POS = { point = "TOP", relPoint = "TOP", x = 240, y = -160 }
 
+local MOVER_KEY = "card"
+local daylightMover
 local frame
 local headerFrame
 local headerPortraitBtn
@@ -327,8 +329,73 @@ local function showBossTooltip(tile)
     GameTooltip:Show()
 end
 
+-- Daylight owns a mouse-transparent rectangle at the full size of the card.
+-- Pin the visible rows to its top left so collapsing never moves the header,
+-- even when the profile stores the center of the mover.
+local function setDefault(default, pos)
+    default[1], default[2], default[3] = pos.point, UIParent, pos.relPoint or pos.point
+    default[4], default[5] = pos.x, pos.y
+end
+
+local function registerDaylightMover()
+    local api = Theme.daylight
+    if not (api and api.IsUnlocked) then return end
+    local me = api.For(ADDON)
+    if not (me and me.RegisterMover and me.SaveMover and me.ResetMover) then return end
+    local anchor = CreateFrame("Frame", nil, UIParent)
+    anchor:SetSize(cardWidth(), cardMaxHeight())
+    anchor:EnableMouse(false)
+    local default = {}
+    setDefault(default, ns.db and ns.db.pos or DEFAULT_POS)
+    if not me.RegisterMover(anchor, MOVER_KEY, ns.TITLE, default) then
+        anchor:Hide()
+        return
+    end
+    anchor:Show()
+    daylightMover = { anchor = anchor, default = default, api = me }
+end
+
+local function persistMover(reset)
+    local mover = daylightMover
+    if not mover then return end
+    if InCombatLockdown and InCombatLockdown() then
+        mover.pendingReset = reset or mover.pendingReset
+        mover.anchor:RegisterEvent("PLAYER_REGEN_ENABLED")
+        mover.anchor:SetScript("OnEvent", function(self)
+            self:UnregisterEvent("PLAYER_REGEN_ENABLED")
+            self:SetScript("OnEvent", nil)
+            persistMover(mover.pendingReset)
+            mover.pendingReset = nil
+        end)
+        return
+    end
+    if reset then
+        setDefault(mover.default, DEFAULT_POS)
+        mover.api.ResetMover(MOVER_KEY)
+    else
+        mover.api.SaveMover(MOVER_KEY)
+    end
+end
+
+local function sizeMover(save)
+    if daylightMover then
+        daylightMover.anchor:SetSize(cardWidth(), cardMaxHeight())
+        if save then persistMover() end
+    end
+end
+
+local function moveTarget()
+    if daylightMover then return daylightMover.anchor end
+    return frame
+end
+
 local function applyPosition()
     if not frame then
+        return
+    end
+    if daylightMover then
+        frame:ClearAllPoints()
+        frame:SetPoint("TOPLEFT", daylightMover.anchor, "TOPLEFT", 0, 0)
         return
     end
     local pos = ns.db and ns.db.pos or DEFAULT_POS
@@ -343,20 +410,33 @@ local function savePosition(point, relPoint, x, y)
     ns.db.pos = { point = point, relPoint = relPoint, x = x, y = y }
 end
 
+local function moverScale()
+    if not daylightMover then return 1 end
+    return daylightMover.anchor:GetEffectiveScale() / UIParent:GetEffectiveScale()
+end
+
 local function saveCurrentPoint()
-    local point, _, relPoint, x, y = frame:GetPoint()
-    if point and x and y then
-        savePosition(point, relPoint or point, math.floor(x + 0.5), math.floor(y + 0.5))
+    local point, _, relPoint, x, y = moveTarget():GetPoint()
+    if not (point and x and y and ns.db) then return end
+    local scale = moverScale()
+    savePosition(point, relPoint or point, math.floor(x * scale + 0.5), math.floor(y * scale + 0.5))
+    if daylightMover then
+        -- SaveMover leaves a never-moved Daylight default alone. A direct
+        -- Raccoon drag must move that default too for the next login.
+        setDefault(daylightMover.default, ns.db.pos)
+        persistMover()
     end
 end
 
 local function pinTopLeft()
-    local left = frame and frame.GetLeft and frame:GetLeft() or nil
-    local top = frame and frame.GetTop and frame:GetTop() or nil
-    local uiHeight = UIParent and UIParent.GetHeight and UIParent:GetHeight() or nil
+    local target = moveTarget()
+    local left = target and target.GetLeft and target:GetLeft()
+    local top = target and target.GetTop and target:GetTop()
+    local uiHeight = UIParent and UIParent.GetHeight and UIParent:GetHeight()
     if left and top and uiHeight then
-        frame:ClearAllPoints()
-        frame:SetPoint("TOPLEFT", UIParent, "TOPLEFT", math.floor(left + 0.5), math.floor(top - uiHeight + 0.5))
+        local y = top - uiHeight / moverScale()
+        target:ClearAllPoints()
+        target:SetPoint("TOPLEFT", UIParent, "TOPLEFT", math.floor(left + 0.5), math.floor(y + 0.5))
         return true
     end
     return false
@@ -377,11 +457,12 @@ local function ensureTopAnchor()
     end
 end
 
--- EllesmereUI Unlock Mode integration ---------------------------------------
+-- Unlock previews -----------------------------------------------------------
 
 local renderLayout
 
 local function onUnlockModeChanged(active)
+    if unlockActive == active then return end
     unlockActive = active == true
     if not frame then
         return
@@ -411,7 +492,7 @@ local function onUnlockModeChanged(active)
         return
     end
 
-    if pinTopLeft() then
+    if not daylightMover and pinTopLeft() then
         saveCurrentPoint()
     end
     if unlockPreviewAdded then
@@ -427,7 +508,15 @@ local function onUnlockModeChanged(active)
     end
 end
 
-local function registerWithEllesmere()
+local function registerUnlock()
+    if daylightMover then
+        local function update()
+            onUnlockModeChanged(Theme.daylight.IsUnlocked())
+        end
+        Theme.daylight.On("UnlockChanged", update, ADDON)
+        update()
+        return
+    end
     local eui = _G.EllesmereUI
     if not (Theme.ellesmere and type(eui) == "table" and type(eui.RegisterUnlockElements) == "function") then
         return
@@ -484,15 +573,20 @@ function Card.ToggleLock()
     ns.Print(ns.db.locked and "Card locked." or "Card unlocked. Drag to move, hold right-click to resize.")
 end
 
+local dragging = false
+
 local function onDragStart()
-    if ns.db and ns.db.locked then
+    if unlockActive or (ns.db and ns.db.locked) then
         return
     end
-    frame:StartMoving()
+    dragging = true
+    moveTarget():StartMoving()
 end
 
 local function onDragStop()
-    frame:StopMovingOrSizing()
+    if not dragging then return end
+    dragging = false
+    moveTarget():StopMovingOrSizing()
     pinTopLeft()
     saveCurrentPoint()
 end
@@ -528,6 +622,7 @@ local function updateResize()
         end
     end
     frame:SetWidth(nextWidth)
+    sizeMover(false)
     renderLayout()
     if ns.Settings and ns.Settings.Refresh then
         ns.Settings.Refresh()
@@ -535,7 +630,7 @@ local function updateResize()
 end
 
 local function onRightDown()
-    if not ns.db then
+    if unlockActive or not ns.db then
         return
     end
     if ns.db.locked or not GetCursorPosition then
@@ -902,7 +997,7 @@ local function makeHeaderButton(parent, label, onClick)
     local btn = CreateFrame("Button", nil, parent)
     btn:SetSize(NAV_BTN_SIZE, NAV_BTN_SIZE)
     btn:RegisterForClicks("LeftButtonUp")
-    if Theme.skin then
+    if Theme.skin and not Theme.daylight then
         local text = W.Text(btn, 12, Theme.muted, "CENTER")
         text:SetPoint("CENTER")
         function btn:SetSymbol(symbol) text:SetText(symbol) end
@@ -1122,11 +1217,13 @@ function Card.Init()
     if frame then
         return frame
     end
-    frame = CreateFrame("Frame", "RaccoonCardFrame", UIParent)
+    registerDaylightMover()
+    local parent = daylightMover and daylightMover.anchor or UIParent
+    frame = CreateFrame("Frame", "RaccoonCardFrame", parent)
     frame:SetWidth(cardWidth())
     frame:SetHeight(HEADER_HEIGHT + ROW_HEIGHT + PAD_Y * 2)
     frame:SetFrameStrata("MEDIUM")
-    frame:SetClampedToScreen(true)
+    frame:SetClampedToScreen(not daylightMover)
     frame:SetMovable(true)
     frame:EnableMouseWheel(true)
     local bgFrame = CreateFrame("Frame", nil, frame)
@@ -1195,8 +1292,8 @@ function Card.Init()
     end
 
     applyPosition()
-    registerWithEllesmere()
     frame:Hide()
+    registerUnlock()
     return frame
 end
 
@@ -1253,6 +1350,10 @@ function Card.IsMinimized()
     return isMinimized()
 end
 
+function Card.HasDaylightMover()
+    return daylightMover ~= nil
+end
+
 function Card.SizeRange()
     return MIN_WIDTH, MAX_WIDTH, MIN_MAX_HEIGHT, MAX_MAX_HEIGHT
 end
@@ -1270,6 +1371,7 @@ function Card.SetWidth(w)
         return
     end
     ns.db.width = clamp(math.floor(tonumber(w) + 0.5), MIN_WIDTH, MAX_WIDTH)
+    sizeMover(true)
     if frame then
         ensureTopAnchor()
         frame:SetWidth(cardWidth())
@@ -1285,6 +1387,7 @@ function Card.SetMaxHeight(h)
     end
     ns.db.maxHeight = clamp(math.floor(tonumber(h) + 0.5), MIN_MAX_HEIGHT, MAX_MAX_HEIGHT)
     ns.db.maxRows = nil
+    sizeMover(true)
     if frame then
         ensureTopAnchor()
         if currentBoss then
@@ -1320,6 +1423,8 @@ function Card.ResetLayout()
         ns.db.maxHeight = nil
         ns.db.maxRows = nil
     end
+    sizeMover(false)
+    persistMover(true)
     applyPosition()
     if frame and frame:IsShown() and currentBoss then
         renderLayout()

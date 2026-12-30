@@ -1,9 +1,7 @@
 local _, ns = ...
 
--- Reusable flat UI primitives built in the style of EllesmereUI: plain frames
--- with pixel-perfect 4-strip borders, neutral dark surfaces, slim draggable
--- scrollbar, async item-link click handling, and EllesmereUI Skinning API
--- delegation when loaded.
+-- Shared controls for the bundled flat look and optional DaylightUI or
+-- EllesmereUI skins. Preserve icons and selection marks across repaints.
 local Theme = ns.Theme
 local W = {}
 ns.W = W
@@ -122,11 +120,11 @@ local function setBorderColor(target, r, g, b, a)
         r, g, b, a = r[1], r[2], r[3], r[4]
     end
     a = a or 1
-    if target.border and target.border.SetColor then
+    if type(target.border) == "table" and target.border.SetColor then
         target.border:SetColor(r, g, b, a)
         return
     end
-    local eui = _G.EllesmereUI
+    local eui = not Theme.daylight and _G.EllesmereUI
     local pp = eui and (eui.PanelPP or eui.PP)
     if pp and pp.SetBorderColor then
         pp.SetBorderColor(target, r, g, b, a)
@@ -157,8 +155,8 @@ end
 
 local function applyTextFont(fs, size, explicitFlags)
     local flags = explicitFlags ~= nil and explicitFlags or (Theme.fontFlags or "")
-    local useShadow = flags == "" and Theme.fontShadow ~= false
-    local eui = _G.EllesmereUI
+    local useShadow = (flags == "" or Theme.daylight ~= nil) and Theme.fontShadow ~= false
+    local eui = not Theme.daylight and _G.EllesmereUI
     if eui and type(eui.PrimeFontShadow) == "function" then
         pcall(eui.PrimeFontShadow, fs, useShadow)
     end
@@ -272,7 +270,7 @@ function W.Button(parent, label, width, height, onClick)
     local S = Theme.skin
     if S and S.Button then
         S.Button(button)
-        button._euiSkinned = true
+        button._skinned = true
     else
         button.bg = makeSolid(button, "BACKGROUND", Theme.bgRaised)
         button.border = W.Border(button, Theme.borderControl, "BORDER")
@@ -285,13 +283,13 @@ function W.Button(parent, label, width, height, onClick)
 
     button:HookScript("OnEnter", function(self)
         self.hover = true
-        if not self._euiSkinned and self.border then
+        if not self._skinned and self.border then
             self.border:SetColor(Theme.muted)
         end
     end)
     button:HookScript("OnLeave", function(self)
         self.hover = false
-        if not self._euiSkinned and self.border then
+        if not self._skinned and self.border then
             self.border:SetColor(Theme.borderControl)
         end
     end)

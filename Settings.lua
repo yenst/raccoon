@@ -157,7 +157,13 @@ local function registerBlizzardOptions()
 
     local sub = W.Text(panel, 11, Theme.muted, "LEFT")
     sub:SetPoint("TOPLEFT", heading, "BOTTOMLEFT", 0, -4)
-    sub:SetText("Adjust max height, width, and behavior. Position & size are also adjustable in EllesmereUI Unlock Mode.")
+    if ns.Card.HasDaylightMover() then
+        sub:SetText("Move or scale the card with /dui unlock. Adjust width and max height here.")
+    elseif Theme.ellesmere then
+        sub:SetText("Adjust width and max height here or use EllesmereUI Unlock Mode.")
+    else
+        sub:SetText("Drag the card to move it. Hold right-click and drag to resize it.")
+    end
 
     populateBody(panel, 64, 320)
 

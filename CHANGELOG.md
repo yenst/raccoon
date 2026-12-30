@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.4
+
+- Use `/dui unlock` to move or scale the boss loot card. DaylightUI saves the position in your active profile and supplies the card’s colors and font.
+- The header stays in place when you collapse the loot rows. EllesmereUI and standalone controls remain available.
+
 ## 0.1.3
 
 - The boss loot card now uses icons for previous boss, next boss, collapse and expand when running without EllesmereUI.
